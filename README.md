@@ -10,9 +10,9 @@
 |---|---|
 | ![ISA Debug Card rev 2 rear](images/isa-debug-card-rev2-rear.jpg) | ![ISA Debug Card rev 18.3 — 3D view](images/isa-debug-card-rev18.3-3d.png) |
 
-| ATX Sense Board Rev 1 | ATX Sense Board Rev 1 (rear) |
-|---|---|
-| ![ATX Sense board rev 1](images/atx-sense-rev1.jpg) | ![ATX Sense board rev 1 rear](images/atx-sense-rev1-rear.jpg) |
+| ATX Sense Board Rev 1 | ATX Sense Board Rev 1 (rear) | ATX Sense Board Rev 15.4 (3D view) |
+|---|---|---|
+| ![ATX Sense board rev 1](images/atx-sense-rev1.jpg) | ![ATX Sense board rev 1 rear](images/atx-sense-rev1-rear.jpg) | ![ATX Sense board rev 15.4 — 3D view](images/atx-sense-rev15.4-3d.png) |
 
 Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot, and for testing other ISA cards such as sound, graphics and I/O cards. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules.
 
