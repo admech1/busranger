@@ -1,0 +1,70 @@
+# ISA Sentinel
+
+Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules. The ISA Debug Card and the ATX Sense board each work on their own: use the card alone in any ISA PC, or the sense board alone on any ATX or AT supply, or link them over Cat6 to share power data, time sync and control. None of these revisions has been built yet; features are marked:
+✅ worked on real hardware (older rev 2.17 card) · 🧪 written, tested in simulation or on a PC · 🔌 wired on the board, no software yet
+
+**Bus capture and analysis**
+- ✅ Port 80h POST codes, live with their meanings; 🧪 two POST ports at once
+- 🧪 Full 16-bit ISA logic analyser on a Spartan-6 XC6SLX25T: every I/O, memory, DMA and refresh cycle logged at 10 ns steps, with search, address triggers and VCD/CSV export
+- ✅ Bus health: clock speeds, cycle counts, IRQ and DMA activity
+- ✅ Reads what the PC sends to COM1–4 and debug port E9h
+- ✅ PC speaker beep codes with length and pitch
+
+**Active bus control**
+- 🔌 16-bit ISA bus mastering: requests the bus via DRQ/DACK, asserts MASTER#, and drives address, data and command lines itself (for example to test RAM directly)
+- Raises IRQ3–7, 9–12, 14, 15 and DRQ0–3, 5–7; 🔌 IOCHCK# (NMI), 0WS#, REFRESH#, IOCS16#
+- 🧪 Emulated 16550 serial port at 3F8/2F8/3E8/2E8, bridged to a PC window or TCP port
+- 🧪 Option ROM serving (8 KB, D0000h by default)
+- ✅ Presses the PC's reset button for automatic reset-and-check loops; 🔌 power button
+
+**BIOS ROM tools** (plug-in adaptors rev E6: DIP24, DIP28, DIP32, PLCC32; 2716 through 27C080 and 28F/29F/39SF flash)
+- ✅ Copies option and system ROMs off the bus while the PC boots
+- 🧪 Live BIOS ROM emulation that disables the real chip, 8–256 KB images, following flash write commands
+- 🔌 Live snoop of the real chip through the ROM cable, seeing reads that never reach the ISA slot
+- 🔌 Chip compatibility testing: access timing in ~5 ns steps, comparing an original chip with a replacement on the same board
+- 🧪 Reads the chip through the cable with the PC off
+
+**Hard drive emulation** (🔌 wired, no software yet)
+- 16-bit IDE disk at 1F0h on IRQ14, from images on the host PC
+- 8-bit XT-IDE style disk with its own option ROM for XT-class machines
+
+**Floppy** (floppy modules on the ROM cable)
+- 🧪 Emulate: the card is drive A or B for the PC's own controller, 360 KB to 2.88 MB images
+- 🔌 Tap/snoop: sits between a controller and drive and records the floppy bus
+- 🔌 Controller: drives a real floppy drive from the card, for reading or imaging disks and testing drives
+- 🧪 Slot-side 82077 floppy controller at 3F0h/370h, two drives from images, 160 KB to 2.88 MB
+
+**Video**
+- ✅ Live text screen from an ISA video card, read off the bus (🧪 colour on rev 18)
+- 🧪 Acts as the PC's graphics card: Tseng ET4000AX with 1 MB in onboard PSRAM, text 80x25/80x50, CGA/EGA/VGA modes, SVGA up to 1024x768 in 256 colours, sent over gigabit Ethernet to a viewer
+- No VGA or HDMI connector; for VLB, PCI and AGP video, use an external capture dongle
+
+**Sound card testing**
+- 🧪 3.5 mm stereo line input into a 24-bit PCM1808 ADC, streamed to the PC and saved as WAV
+- ✅ DOS Sound Blaster 16 / ViBRA test (DSP, IRQ, DMA, loopback)
+
+**Power and protection on the card**
+- ✅ Slot +5, +12, −5, −12 V; 🧪 card 5 V and 3.3 V, Cat6 feed, USB 5 V and slot +5 V current (INA180)
+- 🔌 Slot +5 V over-voltage cut-off at about 5.5 V and a 4.38 V reset supervisor
+- Runs from the slot, the Cat6 cable or USB
+
+**Host links**
+- 🧪 Gigabit Ethernet (RTL8211F) and USB 2.0 High-Speed (USB3320C) capture streams
+- ✅ Control USB for the desktop app and firmware updates
+- ✅ ESP32-C3 Wi-Fi and BLE
+
+**ATX Sense board rev 15.4** (🧪 firmware tested in simulation)
+- Sits between the PSU (20-pin ATX or AT P8/P9) and the motherboard, on an STM32G474
+- Measures +12, +5, +3.3, −12, −5 V and 5VSB, and current on +12, +5, +3.3, −12 V and 5VSB
+- Switches each rail on and off, with PS_ON and power-good control
+- Hardware over-voltage and over-current trips on +12, +5 and +3.3 V, adjustable from the app: over-voltage 12–13.2 V, 5–5.75 V and 3.3–3.63 V; over-current 0.5–9 A (+12 V), 0.5–14 A (+5 V) and 0.5–15 A (+3.3 V)
+- Estimated response times: +12 V over-voltage or over-current 15–30 µs; +5 and +3.3 V over-voltage or over-current 5–15 µs; crowbar firing once armed 1–2 ms; 5VSB over-voltage cut 2–3 ms; −12 and −5 V over-voltage about 5 ms; ISA card 5 V feed about 10 ms (2–3 ms to detect, then about 7 ms to switch)
+- Under-voltage checked by firmware on every rail at power-up and while running, with adjustable alarms; a sagging +5 V or 5VSB switches off automatically
+- Crowbars on +12, +5 and +3.3 V, armed from the app; fuses on +12, +5, +3.3 V, 5VSB and −12 V
+- Manual bring-up of rails one at a time from the app, as well as a programmable power-up sequence of up to 16 steps with time and current limits
+- Ripple and 1 A load-pulse supply tests, emergency-off input, 95 °C cut-off and watchdog
+- Cat6 link to the debug card: 2 Mbaud data, time sync, USB and 5 V (not Ethernet)
+
+**Keyboard module (v7f2)**
+- ESP32-S3 module in the PC's keyboard port with passthrough for the real keyboard
+- ✅ XT (set 1) and AT/PS/2 (set 2) scan codes over the wireless link; 🔌 typing into the PC, USB or BLE keyboard input
