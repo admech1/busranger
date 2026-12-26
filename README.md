@@ -1,19 +1,19 @@
 # ISA Sentinel
 
-Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules. The ISA Debug Card and the ATX Sense board each work on their own: use the card alone in any ISA PC, or the sense board alone on any ATX or AT supply, or link them over Cat6 to share power data, time sync and control. None of these revisions has been built yet; features are marked:
+Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot, and for testing other ISA cards such as sound, graphics and I/O cards. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules. The ISA Debug Card and the ATX Sense board each work on their own: use the card alone in any ISA PC, or the sense board alone on any ATX or AT supply, or link them over Cat6 to share power data, time sync and control. None of these revisions has been built yet; features are marked:
 ✅ worked on real hardware (older rev 2.17 card) · 🧪 written, tested in simulation or on a PC · 🔌 wired on the board, no software yet
 
 **Bus capture and analysis**
 - ✅ Port 80h POST codes, live with their meanings; 🧪 two POST ports at once
 - 🧪 Full 16-bit ISA logic analyser on a Spartan-6 XC6SLX25T: every I/O, memory, DMA and refresh cycle logged at 10 ns steps, with search, address triggers and VCD/CSV export
 - ✅ Bus health: clock speeds, cycle counts, IRQ and DMA activity
-- ✅ Reads what the PC sends to COM1–4 and debug port E9h
+- ✅ Reads what the PC sends to COM1–4 and debug port E9h (listen-only on the PC's own serial ports)
 - ✅ PC speaker beep codes with length and pitch
 
 **Active bus control**
 - 🔌 16-bit ISA bus mastering: requests the bus via DRQ/DACK, asserts MASTER#, and drives address, data and command lines itself (for example to test RAM directly)
 - Raises IRQ3–7, 9–12, 14, 15 and DRQ0–3, 5–7; 🔌 IOCHCK# (NMI), 0WS#, REFRESH#, IOCS16#
-- 🧪 Emulated 16550 serial port at 3F8/2F8/3E8/2E8, bridged to a PC window or TCP port
+- 🧪 Two-way COM port: an emulated 16550 at 3F8/2F8/3E8/2E8 that the PC reads and writes like a real serial port, bridged to a window or TCP port on the host
 - 🧪 Option ROM serving (8 KB, D0000h by default)
 - ✅ Presses the PC's reset button for automatic reset-and-check loops; 🔌 power button
 
