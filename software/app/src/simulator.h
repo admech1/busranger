@@ -1,0 +1,93 @@
+// Simulated rig: an ISA card + sense board pair that speaks the real wire protocol.
+// Lets the app be built and tested before any firmware exists.
+#pragma once
+#include <QObject>
+#include <QElapsedTimer>
+#include <QTimer>
+#include <QVector>
+#include "atxovp_proto.h"
+#include "aop_kbd.h"
+#include "aop_screen.h"
+#include <QPair>
+#include <QVector>
+
+class Simulator : public QObject {
+    Q_OBJECT
+public:
+    explicit Simulator(QObject *parent = nullptr);
+    void start();
+    void stop();
+    void wireIn(const QByteArray &bytes);       // host -> rig bytes
+
+    // Fault scenarios (driven from the app's "Simulator" menu)
+    void injectOvercurrent(int rail);
+    void setHangAtCode(int code) { hangCode_ = code; }   // -1 = no hang
+
+signals:
+    void wireOut(const QByteArray &bytes);      // rig -> host bytes
+
+private:
+    void tick();
+    void handle(const aop_hdr_t *hdr, const uint8_t *payload);
+    static void onFrame(void *ctx, const aop_hdr_t *hdr, const uint8_t *payload);
+    void emitFrame(uint8_t src, uint16_t type, const void *p, uint16_t len, uint8_t flags = 0, uint8_t seq = 0);
+    void powerOn(bool safe);
+    void powerOff();
+    void trip(int rail, int cause, int value);
+    void sendState();
+    void railCmd(const aop_rail_cmd_t &c, uint8_t seq);
+    void logText(uint8_t src, const QString &t);
+    void captureTick(uint64_t t_us);
+    void sendEdges(const QVector<QPair<qint64, QPair<int, int>>> &edges, uint8_t flags);
+    bool selected(int pin) const { return pin >= 0 && pin < 128 && ((cap_.pin_mask[pin / 64] >> (pin % 64)) & 1); }
+    uint64_t now() const { return uint64_t(clock_.nsecsElapsed() / 1000); }
+
+    QTimer        timer_;
+    QElapsedTimer clock_;
+    aop_rx_t      rx_;
+    uint8_t       seqIsa_ = 0, seqSense_ = 0;
+
+    int      state_ = AOP_PS_IDLE;
+    uint16_t flags_ = AOP_PSF_ATX | AOP_PSF_CARD_FEED | AOP_PSF_ISA_READY;
+    uint64_t tOn_ = 0, tStateChange_ = 0, nextPost_ = 0, nextVitals_ = 0, nextSamples_ = 0, nextSync_ = 0;
+    bool     safeMode_ = false;
+    double   level_[AOP_RAIL_COUNT] = {};      // 0..1 ramp level per switched rail
+    double   rise_us_[AOP_RAIL_COUNT] = {};
+    aop_powerup_timing_t timing_{};
+    int      postIdx_ = 0;
+    int      hangCode_ = -1;
+    uint32_t pulse_ = 0;
+    QVector<uint8_t> postSeq_;
+    uint8_t  manualMask_ = 0;
+    bool     manualPg_ = false;
+    uint64_t partialDeadline_ = 0, lastTick_ = 0, nextLink_ = 0;
+    uint32_t framesTx_ = 0;
+    // logic analyser
+    aop_capture_cfg_t cap_{};
+    bool     capturing_ = false;
+    int      lvl_[128] = {};
+    qint64   lastGenNs_ = 0, lastEdgeNs_ = 0, trigT_ = -1;
+    QVector<QPair<qint64, int>> postWrites_;
+    QVector<QPair<uint64_t, uint32_t>> beeps_;   // scheduled (start us, duration us)
+    bool hangBeeped_ = false;
+    // board-test (ISA Rev 2.17 test firmware)
+    void testCmd(const aop_test_cmd_t &c, uint8_t seq);
+    void serialOut(uint64_t t, uint8_t port, const char *text);   // R57 sim console
+    void snapshotTick(uint64_t t);
+    bool snapStream_ = false, fpgaDone_ = false;
+    uint16_t simThr_[6] = {2200, 2875, 2469, 1350, 1500, 1500};
+    aop_crowbar_cfg_t simCb_{};
+    aop_calibration_t simCal_{};
+    void screenTick(uint64_t t);   // R9: a text page that the simulated PC writes
+    aop_screen_t simScr_{};
+    bool scrSend_ = false;
+    uint64_t nextScr_ = 0;
+    int scrLine_ = 0;
+    void radioCmd(const aop_hdr_t *hdr, const uint8_t *payload);   // the ESP32, with no keyboard adapter
+    aop_kbd_state_t simKbd_{};
+    uint16_t simScan_ = 0xFFFF;
+    bool simCalInit_ = false;
+    uint64_t nextSnap_ = 0;
+    uint32_t upSize_ = 0, slotSize_[2] = {340604, 0}, slotSeq_ = 2;   // sim: slot A holds an XC6SLX9 bitstream
+    void scheduleBeeps(uint64_t t, const QVector<int> &pattern);   // durations ms, gap 250 ms
+};

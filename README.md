@@ -27,6 +27,8 @@ None of these revisions has been built yet. Features are marked:
 | 🔌 | Wired on the board, no software yet |
 | 📋 | Planned idea, nothing written yet |
 
+Host software, desktop app 0.11.0 and the Python scripts, is in [software/](software/). It is a work in progress. You can try the app without a card: leave Source on "Simulated rig" and press Connect. See [software/README.md](software/README.md) for how to build it.
+
 ## Capabilities
 
 **Bus capture and analysis**

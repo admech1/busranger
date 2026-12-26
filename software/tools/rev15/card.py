@@ -1,0 +1,634 @@
+"""Controls the ISA card rev 15 over its normal USB port (the RP2350's serial port): capture stream, Ethernet, bench tests, BIOS ROM emulator.
+
+  python card.py status                               stream, USB 2.0 and Ethernet state
+  python card.py stream cycles audio --to net         switch the capture stream on (sources: cycles lines sense audio; --to usb net)
+  python card.py stream off
+  python card.py stream cycles --kinds io dma         only these cycles (io mem dma refresh)
+  python card.py ip 192.168.1.50 [port]               the card's address for the stream (until the card restarts)
+  python card.py phy                                  Ethernet chip test
+  python card.py trim [ms per step]                   finds the receive clock setting; sends test frames to the card meanwhile
+  python card.py design FILE.bin                      put an FPGA design into the card and load it; the one before is kept
+  python card.py design switch                        back to the other design (debug <-> graphics)
+  python card.py gfx status                           graphics card design (rev 15.1 or later, ET4000_GRAPHICS.md)
+  python card.py gfx bios et4000.bin                  store the video BIOS in the card
+  python card.py gfx on [--bus8] | off                act as the PC's graphics card, now and at every start; resets the PC.
+                                                      Take every other graphics card out first. --bus8: no 16-bit memory cycles
+  python card.py slot status | off                    the card as serial port, floppy controller and ROM in the PC (debug design, version 4)
+  python card.py slot run [--com 3F8] [--a DISK.img] [--b DISK.img] [--rom ROM.bin --romseg D000]
+                                                      switches them on and serves them until Ctrl+C; needs this program running for disks and serial.
+                                                      Take out or disable the PC's own controller at the same address first.
+                                                      --write: the PC may change the image files (otherwise write protected)
+                                                      --hd5: 360 KB image in a drive the PC takes for a 1.2 MB one
+                                                      --comirq N, --fdcirq N (0 = none), --fdc370, --fastdma, --no3f7 (old hard disk card in the PC)
+                                                      --tcp 2323: serial port on this computer's TCP port instead of this window
+  python card.py log [seconds]                        prints the card's messages
+  python card.py fdd status | off                     floppy drive emulator: the BIOS module on the floppy emulator adaptor
+  python card.py fdd load DISK.img                    image into the module's flash (the drive must be off)
+  python card.py fdd on [--unit A] [--write] [--auto] act as the PC's drive A or B; --auto: also after every power-up
+  python card.py fdd read OUT.img                     the image as the PC left it
+  python card.py rom status
+  python card.py rom load bios.bin [--kind byte] [--id BF:B5] [--sector 12] [--auto] [--report]
+  python card.py rom arm | disarm | save              take the BIOS socket over / give it back / keep the image in the module
+  python card.py rom dump out.bin 128                 read the real chip (KB); the PC must be off
+  python card.py rom read out.bin                     the emulator's image as it is now
+  python card.py rom watch [seconds]                  prints the writes the PC makes
+
+Options: --port COM13 (otherwise found by its USB numbers; --direct uses the BIOS emulator module's own USB port).
+Needs pyserial. Receiving the stream: capture.py. Not tried on hardware yet."""
+import argparse, socket, struct, sys, threading, time, zlib
+
+HOST, ISA, BIOS = 0, 1, 5
+LOG, ACK, TEST_CMD, TEST_RESULT = 3, 4, 0x400, 0x401
+STREAM_CFG, STREAM_STATUS = 0x11C, 0x11D
+GFX_CMD, GFX_STATUS, FW_BEGIN, FW_CHUNK, FW_END, FW_STATUS = 0x11E, 0x11F, 0x20, 0x21, 0x22, 0x23
+SLOT_CFG, SLOT_STATUS, SLOT_ROM, SLOT_COM, DISK_MOUNT, DISK_READ, DISK_DATA, DISK_WRITE, DISK_DONE = range(0x120, 0x129)
+FX_CMD, FX_STATUS, FX_DATA, FX_READ = 0x605, 0x606, 0x607, 0x608
+RE_CMD, RE_STATUS, RE_DATA, RE_READ, RE_WRITES = 0x600, 0x601, 0x602, 0x603, 0x604
+S_CFG, S_STATUS = "<4B12s4sH", "<BBBBBBbBIIHH6s4sH"
+S_SCFG, S_SSTAT, S_MOUNT, S_DREAD, S_DDATA = "<6BH", "<BB6BH4BIII", "<6B", "<BBH", "<BBH"
+S_FCMD, S_FSTAT = "<6BHII", "<8BIIIIIHBB"
+S_RCMD, S_RSTAT = "<6BHII", "<8BIIIIIHH"
+SRC = {"lines": 1, "sense": 2, "cycles": 4, "audio": 8}
+KINDS = {"io": 1, "mem": 2, "dma": 4, "refresh": 8}
+RKIND = {"rom": 0, "byte": 1, "page": 2, "intel": 3}
+RERR = ["ok", "size not possible", "image checksum wrong", "busy (disarm first)", "the PC is on", "no image loaded", "two reads of the chip differ", "flash error"]
+S_GCMD, S_GSTAT = "<BBH", "<4BIIHBB"
+GERR = ["ok", "the FPGA does not hold the graphics design (PC off, or debug design loaded)", "no video BIOS stored (gfx bios FILE)", "the video BIOS did not load into the FPGA",
+        "the memory chip U_RAM does not hold the video BIOS (rev 15.1 or later, with the chip fitted?)", "the slot drive was refused", "the FPGA stopped answering"]
+FWERR = ["ok", "size not possible", "piece out of order", "flash error", "checksum wrong, or not a video BIOS", "not started", "restarting"]
+SERR = ["ok", "FPGA not running, or its design is too old (version 4 needed)", "settings not possible", "serial port and floppy interrupt share a level output: use one of IRQ3-9 and one of IRQ10-15",
+        "not a valid option ROM", "slot drive refused, or the FPGA stopped answering"]
+GEOM = {163840: (40, 1, 8), 184320: (40, 1, 9), 327680: (40, 2, 8), 368640: (40, 2, 9), 737280: (80, 2, 9), 1228800: (80, 2, 15), 1474560: (80, 2, 18), 2949120: (80, 2, 36)}
+COMS = {"3F8": 0, "2F8": 1, "3E8": 2, "2E8": 3}
+RSTATE = ["idle", "armed, waiting for the PC's power", "answering for the PC's ROM", "reading the chip"]
+
+
+def crc16(d, c=0xFFFF):
+    for b in d:
+        c ^= b << 8
+        for _ in range(8):
+            c = ((c << 1) ^ 0x1021) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
+    return c
+
+
+def cobs(d):
+    out, blk = bytearray(), bytearray()
+    for b in d:
+        if b == 0:
+            out += bytes([len(blk) + 1]) + blk
+            blk = bytearray()
+        else:
+            blk.append(b)
+            if len(blk) == 254:
+                out += b"\xff" + blk
+                blk = bytearray()
+    return bytes(out + bytes([len(blk) + 1]) + blk)
+
+
+def uncobs(b):
+    o, i = bytearray(), 0
+    while i < len(b):
+        c = b[i]
+        o += b[i + 1:i + c]
+        i += c
+        if c < 0xFF and i < len(b):
+            o.append(0)
+    return bytes(o)
+
+
+def frame(flags, src, dst, seq, typ, payload):
+    raw = bytes([0x10 | flags, src, dst, seq]) + struct.pack("<HH", typ, len(payload)) + payload
+    return cobs(raw + struct.pack("<H", crc16(raw))) + b"\0"
+
+
+def unframe(b):
+    """(flags, src, dst, seq, type, payload) or None"""
+    r = uncobs(b)
+    if len(r) < 10 or r[0] >> 4 != 1:
+        return None
+    typ, n = struct.unpack_from("<HH", r, 4)
+    if len(r) != n + 10 or crc16(r[:-2]) != struct.unpack("<H", r[-2:])[0]:
+        return None
+    return r[0] & 15, r[1], r[2], r[3], typ, r[8:-2]
+
+
+class Card:
+    def __init__(self, port, show_log=True):
+        self.s, self.buf, self.seq, self.show_log = port, bytearray(), 0, show_log
+        self.events = []
+
+    def frames(self):
+        self.buf += self.s.read(4096)
+        while 0 in self.buf:
+            i = self.buf.index(0)
+            f = unframe(bytes(self.buf[:i]))
+            del self.buf[:i + 1]
+            if not f:
+                continue
+            if f[4] == LOG and self.show_log:
+                print("card:", f[5][1:].decode(errors="replace"))
+            yield f
+
+    def ask(self, dst, typ, payload, answers, timeout=3.0):
+        self.seq = (self.seq + 1) & 255
+        self.s.write(frame(1, HOST, dst, self.seq, typ, payload))
+        end = time.monotonic() + timeout
+        got = None
+        while got is None:
+            if time.monotonic() > end:
+                raise TimeoutError("no answer from the " + ("BIOS emulator" if dst == BIOS else "card"))
+            for f in self.frames():
+                if got is None and f[4] in answers and f[3] == self.seq and f[0] & 2 and f[1] == dst:
+                    got = f[4], f[5]
+                else:
+                    self.events.append(f)
+            del self.events[:-1000]
+        return got
+
+    # ---- stream
+    def stream(self, cfg=b""):
+        v = struct.unpack(S_STATUS, self.ask(ISA, STREAM_CFG, cfg, (STREAM_STATUS,))[1])
+        return dict(zip(("gateware", "sources", "dest", "kinds", "usb", "net", "phase", "flags", "drops", "datagrams", "good", "bad", "mac", "ip", "port"), v))
+
+    def test(self, name, arg16=0, timeout=5.0, arg8=0):
+        ids = {"phy": T_ETH_PHY, "trim": T_ETH_TRIM, "config": T_FPGA_CONFIG, "slot": T_FPGA_SLOT}
+        p = self.ask(ISA, TEST_CMD, struct.pack(S_TCMD, ids[name], arg8, arg16, 0), (TEST_RESULT,), timeout)[1]
+        return bool(p[1]), struct.unpack_from("<8i", p, 4)
+
+    # ---- FPGA design (target 1) and video BIOS (target 2)
+    def upload(self, target, data):
+        def ok(typ, p):
+            r = self.ask(ISA, typ, p, (FW_STATUS,), 10)[1][0]
+            if r:
+                raise IOError(FWERR[r])
+        ok(FW_BEGIN, struct.pack("<B3xII", target, len(data), zlib.crc32(data)))
+        for o in range(0, len(data), 1008):
+            ok(FW_CHUNK, struct.pack("<I", o) + data[o:o + 1008])
+        ok(FW_END, b"")
+
+    def gfx(self, op=0, flags=0):
+        v = struct.unpack(S_GSTAT, self.ask(ISA, GFX_CMD, struct.pack(S_GCMD, op, flags, 0), (GFX_STATUS,), 5)[1])
+        return dict(zip(("err", "state", "flags", "gateware", "size", "crc", "loaded", "frames"), v))
+
+    # ---- slot devices
+    def slot(self, cfg=b""):
+        v = struct.unpack(S_SSTAT, self.ask(ISA, SLOT_CFG, cfg, (SLOT_STATUS,), 5)[1])
+        return dict(zip(("err", "running", "devices", "options", "com_port", "com_irq", "fdc_irq", "reserved", "rom_seg", "com_lines", "motors", "cyl_a", "cyl_b", "reads", "writes", "errors"), v))
+
+    def slot_rom(self, image):
+        for o in range(0, len(image), 1008):
+            if self.ask(ISA, SLOT_ROM, struct.pack("<H", o) + image[o:o + 1008], (SLOT_STATUS,))[1][0] == 2:
+                raise IOError(SERR[2])
+
+    def mount(self, unit, disk):
+        self.ask(ISA, DISK_MOUNT, struct.pack(S_MOUNT, unit, *(disk.mount() if disk else (0, 0, 0, 0)), 0), (SLOT_STATUS,))
+
+    # ---- floppy drive emulator
+    def fdd(self, op=0, unit=0, flags=0, geom=(0, 0, 0), size=0, crc=0):
+        return fdd_status(self.ask(BIOS, FX_CMD, struct.pack(S_FCMD, op, unit, flags, *geom, 0, size, crc), (FX_STATUS,), 60)[1])
+
+    def fdd_load(self, image):
+        s = self.fdd(1, geom=GEOM[len(image)], size=len(image))
+        for o in range(0, len(image), 1008):
+            if s["err"]:
+                break
+            s = fdd_status(self.ask(BIOS, FX_DATA, struct.pack("<I", o) + image[o:o + 1008], (FX_STATUS,), 5)[1])
+        return s if s["err"] else self.fdd(2, crc=zlib.crc32(image))
+
+    def fdd_read(self, size):
+        out = bytearray()
+        while len(out) < size:
+            t, p = self.ask(BIOS, FX_READ, struct.pack("<II", len(out), min(1008, size - len(out))), (FX_DATA, FX_STATUS))
+            if t == FX_STATUS:
+                raise IOError(RERR[p[0]])
+            out += p[4:]
+        return bytes(out)
+
+    # ---- BIOS emulator
+    def rom(self, op, kind=0, flags=0, sector=12, mfr=0, dev=0, size=0, crc=0, timeout=5.0):
+        p = self.ask(BIOS, RE_CMD, struct.pack(S_RCMD, op, kind, flags, sector, mfr, dev, 0, size, crc), (RE_STATUS,), timeout)[1]
+        return rom_status(p)
+
+    def rom_write(self, image):
+        for o in range(0, len(image), 1008):
+            t, p = self.ask(BIOS, RE_DATA, struct.pack("<I", o) + image[o:o + 1008], (ACK, RE_STATUS))
+            if t == RE_STATUS:
+                raise IOError(RERR[p[0]])
+
+    def rom_read(self, size):
+        out = bytearray()
+        while len(out) < size:
+            t, p = self.ask(BIOS, RE_READ, struct.pack("<II", len(out), min(1008, size - len(out))), (RE_DATA, RE_STATUS))
+            if t == RE_STATUS:
+                raise IOError(RERR[p[0]])
+            out += p[4:]
+        return bytes(out)
+
+
+# test numbers and layout from protocol/include/atxovp_proto.h (test_card.py compares them with the C header)
+T_ETH_PHY, T_ETH_TRIM, T_FPGA_CONFIG, T_FPGA_SLOT, S_TCMD = 20, 21, 8, 14, "<BBHI"
+
+
+CHIPS = {0x4002093: "XC6SLX16 (rev 15 to 17)", 0x4024093: "XC6SLX25T (rev 18)", 0x4001093: "XC6SLX9 (Rev 2.17)"}
+
+
+def chip_of(design):
+    """The FPGA a .bin was built for: ISE writes the chip's ID code near the start (register write 31C2). The top 4 bits are the chip's version."""
+    i = design.find(b"\x31\xC2", 0, 256)
+    return CHIPS.get(struct.unpack_from(">I", design, i + 2)[0] & 0xFFFFFFF, "an unknown chip") if i > 0 else "an unknown chip"
+
+
+def fdd_status(p):
+    return dict(zip(("err", "on", "unit", "flags", "cyls", "heads", "spt", "cyl", "size", "crc", "reads", "writes", "lost", "dirty", "lines", "reserved"), struct.unpack(S_FSTAT, p)))
+
+
+def show_fdd(s):
+    print(f"floppy drive emulator: {'ON as drive ' + 'AB'[s['unit']] if s['on'] else 'off'}{', write protected' if s['on'] and s['flags'] & 1 else ''}; starts by itself: {'yes' if s['flags'] & 2 else 'no'}")
+    print(f"  image: " + (f"{s['size'] // 1024} KB ({s['cyls']} tracks, {s['heads']} sides, {s['spt']} sectors)" if s["size"] else "none"))
+    if s["on"]:
+        print(f"  head on track {s['cyl']}, motor {'on' if s['lines'] & 2 else 'off'}, sectors written {s['writes']}, writes lost {s['lost']}" + (", NOT SAVED YET: wait for the motor to stop" if s["dirty"] else ""))
+    if s["err"]:
+        sys.exit("error: " + ("a BIOS socket with a supply is connected, not the floppy adaptor" if s["err"] == 4 else RERR[s["err"]]))
+
+
+def rom_status(p):
+    v = struct.unpack(S_RSTAT, p)
+    return dict(zip(("err", "state", "kind", "flags", "sector", "mfr", "dev", "saved", "size", "crc", "writes", "lost", "changed", "socket_mv", "slot_mv"), v))
+
+
+def show_stream(s):
+    if not s["gateware"]:
+        print("FPGA not running (is the slot powered and a rev 15 design loaded?)")
+    on = lambda table, v: " ".join(k for k, b in table.items() if v & b) or "nothing"
+    print(f"stream: {on(SRC, s['sources'])}; to {on({'usb': 1, 'net': 2}, s['dest'])}; cycles: {on(KINDS, s['kinds'])}")
+    u = s["usb"]
+    print("USB 2.0:", ("high speed" if u & 2 else "full speed") + (", suspended" if u & 4 else "") if u & 1 else "not connected to a PC")
+    n = s["net"]
+    print("Ethernet:", "chip does not answer" if not n & 8 else "no link" if not n & 1 else ("1000 Mbit/s" if n & 2 else "link below 1000 Mbit/s (no stream)")
+          + (", a PC is subscribed" if n & 16 else ""))
+    print(f"  {'.'.join(map(str, s['ip']))} port {s['port']}, MAC {s['mac'].hex(':')}, received {s['good']} good {s['bad']} bad, clock step {s['phase']}")
+    print(f"sent {s['datagrams']} datagrams, dropped {s['drops']} records" + (", SENSE BYTES LOST" if s["flags"] & 2 else ""))
+
+
+def show_gfx(s):
+    print("graphics card:", ["graphics design not running", "design loaded, slot not driven", f"RUNNING, {'8' if s['flags'] & 2 else '16'}-bit memory cycles"][s["state"]]
+          + f"; starts with the PC: {'yes' if s['flags'] & 1 else 'no'}")
+    print(f"  video BIOS stored: {'CRC-32 %08X' % s['crc'] if s['size'] else 'none'}; in the memory chip: {s['loaded']} bytes")
+    if s["err"]:
+        sys.exit("error: " + GERR[s["err"]])
+
+
+class Disk:
+    """a floppy image file on this computer"""
+    def __init__(self, name, write=False, hd5=False):
+        self.f = open(name, "r+b" if write else "rb")
+        size = self.f.seek(0, 2)
+        if size not in GEOM:
+            sys.exit(f"{name}: {size} bytes is not the size of a plain floppy image ({' '.join(str(k // 1024) for k in GEOM)} KB)")
+        self.geom, self.write, self.sectors = GEOM[size], write, size // 512
+        self.hd5 = hd5 and self.geom[0] == 40
+
+    def mount(self):
+        return (1 | (not self.write) << 1 | self.hd5 << 2,) + self.geom
+
+    def get(self, lba):
+        if lba >= self.sectors:
+            return None
+        self.f.seek(lba * 512)
+        return self.f.read(512)
+
+    def put(self, lba, data):
+        if not self.write or lba >= self.sectors or len(data) != 512:
+            return False
+        self.f.seek(lba * 512)
+        self.f.write(data)
+        self.f.flush()
+        return True
+
+
+class Server:
+    """answers the card's disk requests and passes serial bytes on"""
+    def __init__(self, card, disks, com_out):
+        self.card, self.disks, self.com_out, self.out, self.room, self.wait = card, disks, com_out, bytearray(), 0, 0.0
+
+    def send(self, typ, payload):
+        self.card.seq = (self.card.seq + 1) & 255
+        self.card.s.write(frame(0, HOST, ISA, self.card.seq, typ, payload))
+
+    def handle(self, f):
+        typ, p = f[4], f[5]
+        if typ == DISK_READ:
+            unit, n, lba = struct.unpack(S_DREAD, p)
+            for i in range(lba, lba + n):
+                d = self.disks[unit].get(i) if self.disks[unit] else None
+                self.send(DISK_DATA, struct.pack(S_DDATA, unit, d is None, i) + (d or b""))
+        elif typ == DISK_WRITE:
+            unit, _, lba = struct.unpack_from(S_DDATA, p)
+            ok = self.disks[unit] is not None and self.disks[unit].put(lba, p[4:])
+            self.send(DISK_DONE, struct.pack(S_DDATA, unit, not ok, lba))
+        elif typ == SLOT_COM:
+            self.room = struct.unpack_from("<H", p)[0]
+            if f[0] & 2:                                 # the answer to what we sent last
+                self.wait = 0.0
+            if len(p) > 2:
+                self.com_out(p[2:])
+
+    def poll(self):
+        while self.card.events:
+            self.handle(self.card.events.pop(0))
+        for f in self.card.frames():
+            self.handle(f)
+        now = time.monotonic()
+        if self.out and now >= self.wait:                # one piece at a time; a full card is asked again a little later
+            n = min(self.room, 256)
+            self.send(SLOT_COM, struct.pack("<H", 0) + self.out[:n])
+            del self.out[:n]
+            self.wait = now + (0.5 if n else 0.02)
+
+
+def show_slot(s):
+    d = s["devices"]
+    names = [n for b, n in ((1, "serial port " + [*COMS][s["com_port"] & 3] + (f" IRQ{s['com_irq']}" if s["com_irq"] else " without interrupt")),
+                            (2, "floppy controller " + ("370" if s["options"] & 2 else "3F0") + (f" IRQ{s['fdc_irq']}" if s["fdc_irq"] else " without interrupt")),
+                            (4, f"ROM at {s['rom_seg']:04X}:0")) if d & b]
+    print("slot devices:", "RUNNING: " + ", ".join(names) if s["running"] else "off" + (" (set up: " + ", ".join(names) + ")" if names else ""))
+    if d & 2:
+        print(f"  sectors read {s['reads']}, written {s['writes']}, commands with an error {s['errors']}, heads on track {s['cyl_a']} / {s['cyl_b']}")
+    if s["err"]:
+        sys.exit("error: " + SERR[s["err"]])
+
+
+def slot_run(card, o, rom):
+    disks = [Disk(n, o.write, o.hd5) if n else None for n in (o.a, o.b)]
+    floppy = any(disks)
+    dev = bool(o.com) | floppy << 1 | (rom is not None) << 2
+    com = COMS[o.com] if o.com else 0
+    com_irq = o.comirq if o.comirq is not None else 0 if floppy else (4, 3)[com & 1]
+    if o.com and floppy and o.comirq is None:
+        print("serial port without an interrupt: IRQ3/4 cannot be used together with the floppy's IRQ6. --comirq 10 is possible if the PC's program can use it")
+    client = []
+
+    def com_out(d):
+        if o.tcp:
+            for c in client[:]:
+                try:
+                    c.sendall(d)
+                except OSError:
+                    client.remove(c)
+        else:
+            sys.stdout.write(d.decode("cp437"))
+            sys.stdout.flush()
+    srv = Server(card, disks, com_out)
+    if rom is not None:
+        card.slot_rom(rom)
+    if o.tcp:
+        lis = socket.create_server(("127.0.0.1", o.tcp))      # only this computer can connect
+        lis.setblocking(False)
+        print(f"serial port: connect a terminal to localhost, TCP port {o.tcp}")
+    elif o.com and sys.stdin.isatty():
+        def keys():
+            while True:
+                srv.out.extend(sys.stdin.readline().rstrip("\n").encode("cp437", "replace") + b"\r")
+        threading.Thread(target=keys, daemon=True).start()
+    try:
+        for i, d in enumerate(disks):
+            card.mount(i, d)
+        show_slot(card.slot(struct.pack(S_SCFG, dev, (not o.no3f7) | o.fdc370 << 1 | o.fastdma << 2, com, com_irq, o.fdcirq, 0, int(o.romseg, 16))))
+        print("serving; Ctrl+C switches the slot devices off")
+        while True:
+            srv.poll()
+            if o.tcp:
+                try:
+                    c, _ = lis.accept()
+                    c.setblocking(False)
+                    client.append(c)
+                except BlockingIOError:
+                    pass
+                for c in client[:]:
+                    try:
+                        d = c.recv(1024)
+                        if d:
+                            srv.out += d
+                        else:
+                            client.remove(c)
+                    except BlockingIOError:
+                        pass
+                    except OSError:
+                        client.remove(c)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        show_slot(card.slot(struct.pack(S_SCFG, 0, 0, 0, 0, 0, 0, 0)))
+
+
+def show_rom(s):
+    print(f"BIOS emulator: {RSTATE[s['state']]}; image {s['size'] // 1024} KB, CRC-32 {s['crc']:08X}, kept in the module: {'yes' if s['saved'] else 'no'}")
+    print(f"  socket supply {s['socket_mv']} mV; writes seen {s['writes']}, bytes changed {s['changed']}, not reported {s['lost']}")
+    if s["err"]:
+        sys.exit("error: " + RERR[s["err"]])
+
+
+def open_port(name, direct):
+    import serial
+    from serial.tools import list_ports
+    if not name:
+        pid = 5 if direct else 3
+        c = [p.device for p in list_ports.comports() if p.vid == 0x1209 and p.pid == pid]
+        if len(c) != 1:
+            sys.exit(f"{len(c)} ports with USB numbers 1209:{pid:04X} found" + (": " + " ".join(c) if c else "") + "; give --port")
+        name = c[0]
+    return serial.Serial(name, 115200, timeout=0.05, write_timeout=5)
+
+
+def trim(card, ms):
+    st = card.stream()
+    ip = ".".join(map(str, st["ip"]))
+    stop = threading.Event()
+
+    def send():                                          # any whole frame counts; broadcast needs no address resolution
+        socks = []
+        for a in {x[4][0] for x in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}:   # every network port: which one has the card?
+            k = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            k.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            k.bind((a, 0))
+            socks.append(k)
+        while not stop.is_set():
+            for k in socks * 10:
+                try:
+                    k.sendto(bytes(range(256)) * 4, ("255.255.255.255", 9))
+                except OSError:
+                    pass                                 # that port has no cable
+            time.sleep(0.001)
+    t = threading.Thread(target=send, daemon=True)
+    t.start()
+    try:
+        ok, v = card.test("trim", ms, 60)
+    finally:
+        stop.set()
+        t.join()
+    print(f"receive clock ({ip}): good from step {v[0]} to {v[1]}, set to {v[2]} ({v[3]} tried): {'ok' if ok else 'NO usable window'}")
+    return ok
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("cmd", choices=["status", "stream", "ip", "phy", "trim", "log", "rom", "gfx", "design", "slot", "fdd"])
+    a.add_argument("args", nargs="*")
+    a.add_argument("--port")
+    a.add_argument("--direct", action="store_true")
+    a.add_argument("--to", nargs="+", choices=["usb", "net"], default=["usb", "net"])
+    a.add_argument("--kinds", nargs="+", choices=list(KINDS), default=["io", "mem", "dma"])
+    a.add_argument("--kind", choices=list(RKIND), default="rom")
+    a.add_argument("--id", default="0:0")
+    a.add_argument("--sector", type=int, default=12)
+    a.add_argument("--auto", action="store_true")
+    a.add_argument("--bus8", action="store_true")
+    a.add_argument("--report", action="store_true")
+    a.add_argument("--com", type=str.upper, choices=list(COMS))
+    a.add_argument("--comirq", type=int)
+    a.add_argument("--fdcirq", type=int, default=6)
+    a.add_argument("--a")
+    a.add_argument("--b")
+    a.add_argument("--rom")
+    a.add_argument("--romseg", default="D000")
+    a.add_argument("--tcp", type=int)
+    a.add_argument("--unit", type=str.upper, choices=["A", "B"], default="A")
+    for n in ("write", "hd5", "fdc370", "fastdma", "no3f7"):
+        a.add_argument("--" + n, action="store_true")
+    o = a.parse_args()
+    # check the words before touching the card
+    if o.cmd == "stream" and (not o.args or any(x not in SRC and x != "off" for x in o.args)):
+        a.error("stream: " + " ".join(SRC) + " or off")
+    if o.cmd == "ip" and len(o.args) not in (1, 2):
+        a.error("ip: address [port]")
+    need = {"status": 0, "load": 1, "arm": 0, "disarm": 0, "save": 0, "dump": 2, "read": 1, "watch": None}
+    if o.cmd == "rom" and (not o.args or o.args[0] not in need or (need[o.args[0]] is not None and len(o.args) - 1 != need[o.args[0]])):
+        a.error("rom: status | load FILE | arm | disarm | save | dump FILE KB | read FILE | watch [seconds]")
+    if o.cmd == "gfx" and (not o.args or {"status": 1, "bios": 2, "on": 1, "off": 1}.get(o.args[0]) != len(o.args)):
+        a.error("gfx: status | bios FILE | on [--bus8] | off")
+    if o.cmd == "design" and len(o.args) != 1:
+        a.error("design: FILE.bin | switch")
+    if (o.cmd == "gfx" and o.args[0] == "bios") or (o.cmd == "design" and o.args[0] != "switch"):
+        new = open(o.args[-1], "rb").read()
+        if o.cmd == "gfx" and (len(new) != 32768 or new[:3] != b"\x55\xAA\x40" or sum(new) & 255):
+            sys.exit("not a 32 KB video BIOS image")
+        if o.cmd == "design" and b"\xAA\x99\x55\x66" not in new[:256]:
+            sys.exit("not an FPGA design for this card (.bin from ISE)")
+    if o.cmd == "slot" and (len(o.args) != 1 or o.args[0] not in ("status", "off", "run")):
+        a.error("slot: status | off | run")
+    if o.cmd == "fdd" and (not o.args or {"status": 1, "off": 1, "on": 1, "load": 2, "read": 2}.get(o.args[0]) != len(o.args)):
+        a.error("fdd: status | load DISK.img | on | off | read OUT.img")
+    if o.cmd == "fdd" and o.args[0] == "load":
+        floppy = open(o.args[1], "rb").read()
+        if len(floppy) not in GEOM:
+            sys.exit(f"{len(floppy)} bytes is not the size of a plain floppy image")
+    oprom = None
+    if o.cmd == "slot" and o.args[0] == "run":
+        if not (o.com or o.a or o.b or o.rom):
+            a.error("slot run: give at least one of --com --a --b --rom")
+        if o.rom:
+            oprom = open(o.rom, "rb").read()
+            if len(oprom) > 8192 or oprom[:2] != b"\x55\xAA" or not 0 < oprom[2] * 512 <= len(oprom) or sum(oprom[:oprom[2] * 512]) & 255:
+                sys.exit("not an option ROM of 8 KB or less (55 AA, size, checksum)")
+    image = None
+    if o.cmd == "rom" and o.args[0] == "load":
+        image = open(o.args[1], "rb").read()
+        if len(image) not in [1 << n for n in range(13, 19)]:
+            sys.exit(f"{len(image)} bytes: the image must be 8, 16, 32, 64, 128 or 256 KB")
+    card = Card(open_port(o.port, o.direct))
+    x = o.args
+    if o.cmd == "status":
+        show_stream(card.stream())
+    elif o.cmd in ("stream", "ip"):
+        s = card.stream()
+        src, dst, kinds, flags = s["sources"], s["dest"], s["kinds"], 0
+        ip, port = s["ip"], s["port"]
+        if o.cmd == "stream":
+            src = 0 if "off" in x else sum(SRC[k] for k in set(x))
+            dst = sum({"usb": 1, "net": 2}[k] for k in set(o.to))
+            kinds, flags = sum(KINDS[k] for k in set(o.kinds)), 4
+        else:
+            ip, port, flags = socket.inet_aton(x[0]), int(x[1]) if len(x) > 1 else port, 2
+        show_stream(card.stream(struct.pack(S_CFG, src, dst, kinds, flags, bytes(12), ip, port)))
+    elif o.cmd == "phy":
+        ok, v = card.test("phy")
+        print(f"Ethernet chip ID {v[0] & 0xFFFFFFFF:08X} {'ok' if ok else 'WRONG (001CC916 expected)'}, status {v[1]:04X}, received {v[3]} good {v[4]} bad")
+        print(f"clocks: receive {v[5] / 1000:.2f} MHz (125 at gigabit), chip output {v[6] / 1000:.2f} MHz, clock step {v[7]}")
+    elif o.cmd == "trim":
+        sys.exit(0 if trim(card, int(x[0]) if x else 20) else 1)
+    elif o.cmd == "gfx":
+        if x[0] == "bios":
+            card.upload(2, new)
+        show_gfx(card.gfx({"on": 1, "off": 2}.get(x[0], 0), 2 if o.bus8 else 0))
+        if x[0] == "bios":
+            print("stored; used from the next start (gfx on)")
+        if x[0] == "on":
+            print("If the PC did not restart by itself, press its reset button. Picture: tools/et4000/gfx_view.py")
+    elif o.cmd == "fdd":
+        if x[0] == "read":
+            s = card.fdd()
+            if not s["size"]:
+                sys.exit("no image in the module")
+            open(x[1], "xb").write(card.fdd_read(s["size"]))
+        elif x[0] == "load":
+            s = card.fdd_load(floppy)
+        else:
+            s = card.fdd({"on": 3, "off": 4}.get(x[0], 0), "AB".index(o.unit), (not o.write) | o.auto << 1)
+        show_fdd(s)
+    elif o.cmd == "slot":
+        if x[0] == "run":
+            slot_run(card, o, oprom)
+        else:
+            show_slot(card.slot(struct.pack(S_SCFG, 0, 0, 0, 0, 0, 0, 0) if x[0] == "off" else b""))
+    elif o.cmd == "design":
+        if x[0] == "switch":
+            ok, v = card.test("slot", arg8=1)
+            if not ok:
+                sys.exit("there is no other design in the card")
+        else:
+            print(f"{len(new)} bytes, built for {chip_of(new)}")
+            card.upload(1, new)
+        ok, v = card.test("config", timeout=10)
+        print("design loaded into the FPGA" if ok else "design stored; the FPGA did not take it now" + (" (no 3.3 V on the card)" if v[0] == 5 else " (refused by the FPGA: is the file for this board's chip?)" if v[0] == 3 else f" (code {v[0]})"))
+    elif o.cmd == "log":
+        end = time.monotonic() + (float(x[0]) if x else 1e9)
+        while time.monotonic() < end:
+            for _ in card.frames():
+                pass
+    elif x[0] == "watch":
+        end = time.monotonic() + (float(x[1]) if len(x) > 1 else 1e9)
+        while time.monotonic() < end:
+            for f in card.frames():
+                if f[4] == RE_WRITES:
+                    print(" ".join(f"{w & 0xFFFFF:05X}={w >> 24:02X}" for (w,) in struct.iter_unpack("<I", f[5])))
+    elif x[0] == "load":
+        mfr, dev = (int(v, 16) for v in o.id.split(":"))
+        crc = zlib.crc32(image)
+        s = card.rom(1, RKIND[o.kind], o.auto | o.report << 1, o.sector, mfr, dev, len(image), crc)
+        if not s["err"]:
+            card.rom_write(image)
+            s = card.rom(0)
+            if s["crc"] != crc:
+                sys.exit("the image arrived damaged")
+        show_rom(s)
+    elif x[0] == "arm":
+        show_rom(card.rom(2, crc=card.rom(0)["crc"]))
+    elif x[0] == "dump":
+        s = card.rom(4, sector=12, size=int(x[2]) * 1024, timeout=20)
+        if not s["err"]:
+            d = card.rom_read(s["size"])
+            if zlib.crc32(d) != s["crc"]:
+                sys.exit("the copy arrived damaged, nothing written")
+            open(x[1], "xb").write(d)                    # never over an existing file
+        show_rom(s)
+    elif x[0] == "read":
+        s = card.rom(0)
+        d = card.rom_read(s["size"])
+        open(x[1], "xb").write(d)
+        show_rom(s)
+    else:
+        show_rom(card.rom({"status": 0, "disarm": 3, "save": 5}[x[0]], timeout=30))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,37 @@
+// Sense board protection settings: R45 trip thresholds (OVP / OCP) in volts / amps, R46 crowbar trip points,
+// R49 per-channel calibration. Values go to the sense firmware, which clamps them to its hard limits.
+#pragma once
+#include <QDialog>
+#include "links.h"
+
+class QDoubleSpinBox;
+class QCheckBox;
+class QLabel;
+class QTableWidget;
+
+class ProtectionDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit ProtectionDialog(QWidget *parent = nullptr);
+    void setLink(Link *l) { link_ = l; }
+    void onFrame(const Frame &f);
+    void setHwRev(int rev);   // sense board revision (1 = Rev A, 15): divider and shunt values, limits
+    struct Scale { double ovPinPerV[3], ovMaxV[3], ocPinPerA, ocMaxA[3], ocDefA[3]; };
+    static const Scale &scaleFor(int hwRev);
+    void readAll();
+
+private:
+    QWidget *buildThresholds();
+    QWidget *buildCrowbar();
+    QWidget *buildCalibration();
+    void sendThresholds();
+    void sendCrowbar();
+    void sendCal(uint8_t flags);
+    Link *link_ = nullptr;
+    int rev_ = -1;
+    const Scale *s_ = nullptr;
+    QDoubleSpinBox *ov_[3] = {}, *oc_[3] = {}, *cb_[3] = {};
+    QCheckBox *cbArm_[3] = {};
+    QLabel *thrNote_ = nullptr, *thrState_ = nullptr, *cbState_ = nullptr, *calState_ = nullptr;
+    QTableWidget *cal_ = nullptr;
+};

@@ -1,0 +1,808 @@
+#include "simulator.h"
+#include "simbus.h"
+#include <QRandomGenerator>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+const int32_t kNominal[AOP_RAIL_COUNT] = {12000, 5000, 3300, -12000, -5000, 5000};
+const int32_t kLoad[AOP_RAIL_COUNT]    = {2100, 6500, 1200, 80, 20, 300};
+double noise(double amp) { return (QRandomGenerator::global()->generateDouble() * 2.0 - 1.0) * amp; }
+}
+
+Simulator::Simulator(QObject *parent) : QObject(parent)
+{
+    aop_rx_init(&rx_, &Simulator::onFrame, this);
+    timer_.setInterval(5);
+    connect(&timer_, &QTimer::timeout, this, &Simulator::tick);
+    // Simulated POST sequence (generic, not any real BIOS)
+    postSeq_ = {0x01, 0x02, 0x03, 0x05, 0x07, 0x08, 0x0A, 0x0C, 0x0E, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C,
+                0x20, 0x22, 0x24, 0x26, 0x28, 0x2A, 0x2C, 0x2E, 0x30, 0x32, 0x34, 0x36, 0x38, 0x3A, 0x3C, 0x3E,
+                0x40, 0x42, 0x45, 0x4E, 0x52, 0x55, 0x60, 0x63, 0x00};
+}
+
+void Simulator::start()
+{
+    clock_.start();
+    timer_.start();
+    nextSync_ = 1000000;
+}
+
+void Simulator::stop() { timer_.stop(); }
+
+void Simulator::wireIn(const QByteArray &bytes)
+{
+    aop_rx_feed(&rx_, reinterpret_cast<const uint8_t *>(bytes.constData()), size_t(bytes.size()));
+}
+
+void Simulator::onFrame(void *ctx, const aop_hdr_t *hdr, const uint8_t *payload)
+{
+    static_cast<Simulator *>(ctx)->handle(hdr, payload);
+}
+
+void Simulator::emitFrame(uint8_t src, uint16_t type, const void *p, uint16_t len, uint8_t flags, uint8_t seq)
+{
+    QByteArray out(AOP_MAX_WIRE, 0);
+    if (!(flags & AOP_F_RESPONSE))
+        seq = (src == AOP_NODE_ISA) ? seqIsa_++ : seqSense_++;
+    size_t n = aop_frame_build(reinterpret_cast<uint8_t *>(out.data()), flags, src, AOP_NODE_HOST, seq, type, p, len);
+    out.resize(int(n));
+    framesTx_++;
+    emit wireOut(out);
+}
+
+void Simulator::radioCmd(const aop_hdr_t *hdr, const uint8_t *payload)
+{
+    auto answer = [&](uint16_t type, const void *p, size_t n) { emitFrame(AOP_NODE_RADIO, type, p, uint16_t(n), AOP_F_RESPONSE, hdr->seq); };
+    switch (hdr->type) {
+    case AOP_PING: answer(AOP_PING, payload, hdr->len); break;
+    case AOP_DEVICE_INFO: {
+        aop_device_info_t d{};
+        d.node = AOP_NODE_RADIO;
+        d.fw_minor = 2;
+        std::strncpy(d.fw_build, "sim", sizeof d.fw_build);
+        answer(AOP_DEVICE_INFO, &d, sizeof d);
+        break;
+    }
+    case AOP_WIFI_STATUS: {
+        aop_wifi_status_t s{};
+        s.last_scan_count = simScan_;
+        s.uptime_s = uint32_t(now() / 1000000);
+        s.free_heap = 200 * 1024;
+        answer(AOP_WIFI_STATUS, &s, sizeof s);
+        break;
+    }
+    case AOP_WIFI_SCAN:
+        simScan_ = 3;
+        for (int i = 0; i < 3; i++) {
+            aop_wifi_ap_t a{};
+            a.index = uint16_t(i); a.count = 3; a.rssi_dbm = int8_t(-45 - 15 * i); a.channel = uint8_t(1 + 5 * i); a.auth = 3;
+            a.ssid_len = uint8_t(std::snprintf(a.ssid, sizeof a.ssid, "simulated-%d", i + 1));
+            answer(AOP_WIFI_AP, &a, sizeof a);
+        }
+        { aop_wifi_scan_done_t d{AOP_WSS_OK, 0, 3, 2500}; answer(AOP_WIFI_SCAN_DONE, &d, sizeof d); }
+        break;
+    case AOP_KBD_REPORT: {
+        aop_kbd_report_t r;
+        if (hdr->len < sizeof r) break;
+        std::memcpy(&r, payload, sizeof r);
+        aop_kbd_status_t s{};
+        s.seq = r.seq;
+        s.link = r.mode == AOP_KBD_TEST ? AOP_KL_TEST : r.mode == AOP_KBD_ADAPTER ? AOP_KL_NO_ADAPTER : AOP_KL_OFF;
+        if (r.mode == AOP_KBD_TEST)
+            s.ncodes = uint8_t(aop_kbd_update(&simKbd_, r.set, r.mods, r.keys, std::min<size_t>(r.nkeys, AOP_KBD_KEYS), s.codes, sizeof s.codes));
+        else simKbd_ = {};
+        answer(AOP_KBD_STATUS, &s, sizeof s);
+        break;
+    }
+    default: break;
+    }
+}
+
+void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
+{
+    if (hdr->dst == AOP_NODE_RADIO) { radioCmd(hdr, payload); return; }
+    switch (hdr->type) {
+    case AOP_DEVICE_INFO: {
+        aop_device_info_t isa{}, sense{};
+        const uint8_t uidIsa[12] = {0xE6, 0x61, 0x38, 0x52, 0x83, 0x4F, 0x2A, 0x11};
+        const uint8_t uidSense[12] = {0x20, 0x00, 0x3A, 0x00, 0x15, 0x51, 0x4B, 0x30, 0x31, 0x38, 0x36, 0x30};
+        isa.node = AOP_NODE_ISA;  isa.hw_rev = 217; isa.fw_minor = 1;
+        std::memcpy(isa.uid, uidIsa, 12);  std::memcpy(isa.partner_uid, uidSense, 12);
+        isa.caps = AOP_CAP_PARTNER_LINK | AOP_CAP_USB_HOST; isa.capture_bytes = 400 * 1024;
+        std::strncpy(isa.fw_build, "sim", sizeof isa.fw_build);
+        sense = isa;
+        sense.node = AOP_NODE_SENSE; sense.hw_rev = 15;
+        std::memcpy(sense.uid, uidSense, 12); std::memcpy(sense.partner_uid, uidIsa, 12);
+        sense.capture_bytes = 64 * 1024;
+        emitFrame(AOP_NODE_ISA, AOP_DEVICE_INFO, &isa, sizeof isa, AOP_F_RESPONSE, hdr->seq);
+        emitFrame(AOP_NODE_SENSE, AOP_DEVICE_INFO, &sense, sizeof sense, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_SCREEN_CFG: {
+        if (hdr->dst != AOP_NODE_ISA || hdr->len < sizeof(aop_screen_cfg_t)) break;
+        if (payload[0] & AOP_SCF_CLEAR) aop_scr_clear(&simScr_);
+        if (payload[0] & AOP_SCF_RESEND) aop_scr_all(&simScr_);
+        scrSend_ = (payload[0] & AOP_SCF_SEND) && !(payload[1] & 1);
+        aop_screen_regs_t r{};
+        const uint8_t v[25] = {0x5F, 0x4F, 0x50, 0x82, 0x55, 0x81, 0xBF, 0x1F, 0, 0x4F, 13, 14, 0, 0, 6, 0x4A, 0x9C, 0x8E, 0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3, 0xFF};
+        std::memcpy(r.crtc, v, sizeof v);   // VGA mode 3, cursor in line 20
+        r.gc6 = 0x0E; r.known = 0x3FFFFFF; r.flags = AOP_SCS_ON;
+        emitFrame(AOP_NODE_ISA, AOP_SCREEN_REGS, &r, sizeof r);
+        break;
+    }
+    case AOP_PING:
+        emitFrame(uint8_t(hdr->dst == AOP_NODE_ISA ? AOP_NODE_ISA : AOP_NODE_SENSE), AOP_PING, payload, hdr->len,
+                  AOP_F_RESPONSE, hdr->seq);
+        break;
+    case AOP_POWER_CMD:
+        if (hdr->len >= 1) {
+            switch (payload[0]) {
+            case AOP_PWR_ON: powerOn(false); break;
+            case AOP_PWR_SAFE_FIRST: powerOn(true); break;
+            case AOP_PWR_OFF: powerOff(); break;
+            case AOP_PWR_CYCLE: powerOff(); tStateChange_ = now(); state_ = AOP_PS_OFF_WAIT; sendState(); break;
+            }
+        }
+        break;
+    case AOP_SEQUENCE: {   // sim (R2): validate like the firmware, apply the final rail state, report
+        aop_sequence_t q{};
+        std::memcpy(&q, payload, hdr->len < sizeof q ? hdr->len : sizeof q);
+        aop_sequence_status_t st{};
+        st.ts_us = now();
+        if (q.cmd == 2) { st.result = 2; st.reason = AOP_SEQR_USER; emitFrame(AOP_NODE_SENSE, AOP_SEQUENCE_STATUS, &st, sizeof st); break; }
+        if (q.cmd != 1) break;
+        uint8_t m = 0;
+        bool pg = false, needArm = false;
+        for (int i = 0; i < q.nsteps && i < AOP_SEQ_MAX_STEPS; i++) {
+            const auto &x = q.step[i];
+            if (x.op == AOP_SEQ_RAILS_ON) m |= x.rail_mask & 0x0F;
+            if (x.op == AOP_SEQ_RAILS_OFF) m &= uint8_t(~x.rail_mask);
+            if (x.op == AOP_SEQ_RELEASE_PG) pg = true;
+            if (x.op == AOP_SEQ_HOLD_PG) pg = false;
+            if (m && !(m & (1 << AOP_RAIL_P5))) needArm = true;
+        }
+        if (needArm && !(q.flags & (AOP_RC_ARMED | AOP_RC_OVERRIDE))) {
+            st.result = 3; st.reason = AOP_SEQR_NEEDS_ARM;
+            emitFrame(AOP_NODE_SENSE, AOP_SEQUENCE_STATUS, &st, sizeof st);
+            break;
+        }
+        aop_rail_cmd_t c{};
+        c.on_mask = m;
+        c.flags = uint8_t(AOP_RC_ARMED | (pg ? AOP_RC_RELEASE_PG : 0));
+        railCmd(c, hdr->seq);
+        st.result = 1; st.step = q.nsteps ? q.nsteps - 1 : 0;
+        emitFrame(AOP_NODE_SENSE, AOP_SEQUENCE_STATUS, &st, sizeof st);
+        break;
+    }
+    case AOP_RAIL_CMD:
+        if (hdr->len >= sizeof(aop_rail_cmd_t)) {
+            aop_rail_cmd_t c;
+            std::memcpy(&c, payload, sizeof c);
+            railCmd(c, hdr->seq);
+        }
+        break;
+    case AOP_CAPTURE_ARM:
+        if (hdr->len >= sizeof(aop_capture_cfg_t)) {
+            std::memcpy(&cap_, payload, sizeof cap_);
+            if (cap_.period_ns == 0) cap_.period_ns = 10;
+            const bool running = state_ == AOP_PS_RUNNING || (state_ == AOP_PS_MANUAL && manualPg_);
+            const bool inReset = !running && state_ != AOP_PS_IDLE && state_ != AOP_PS_TRIPPED;
+            SimBus::idleLevels(lvl_, running || inReset, inReset);
+            capturing_ = true;
+            trigT_ = -1;
+            lastGenNs_ = lastEdgeNs_ = qint64(now()) * 1000;
+            if (cap_.mode != AOP_CAP_TRIGGERED) {
+                QVector<QPair<qint64, QPair<int, int>>> snap;
+                for (int p = 0; p < 128; p++) if (selected(p)) snap.push_back({lastEdgeNs_, {p, lvl_[p] < 0 ? 0 : lvl_[p]}});
+                sendEdges(snap, 1);
+            }
+            uint8_t st[2] = {uint8_t(cap_.mode == AOP_CAP_TRIGGERED ? 2 : 1), 0};
+            emitFrame(AOP_NODE_ISA, AOP_CAPTURE_STATUS, st, 2);
+        }
+        break;
+    case AOP_CAPTURE_ABORT: {
+        capturing_ = false;
+        uint8_t st[2] = {0, 0};
+        emitFrame(AOP_NODE_ISA, AOP_CAPTURE_STATUS, st, 2);
+        break;
+    }
+    case AOP_ESTOP:
+        trip(-1, 7, 0);
+        break;
+    case AOP_THRESHOLDS: {   // sim: echo / remember (pin mV)
+        aop_thresholds_t t{};
+        std::memcpy(&t, payload, hdr->len < sizeof t ? hdr->len : sizeof t);
+        bool any = false;
+        for (uint16_t v : t.comp_mv) any |= v != 0;
+        static const uint16_t max[6] = {2200, 2875, 2469, 1350, 2100, 2250};   // like the rev 15 firmware
+        if (any) for (int i = 0; i < 6; i++) if (t.comp_mv[i]) simThr_[i] = std::min(t.comp_mv[i], max[i]);
+        std::memcpy(t.comp_mv, simThr_, sizeof simThr_);
+        emitFrame(AOP_NODE_SENSE, AOP_THRESHOLDS, &t, sizeof t, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_CROWBAR_CFG: {
+        aop_crowbar_cfg_t c{};
+        std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+        if (c.flags & 1) simCb_ = c;
+        aop_crowbar_cfg_t o = simCb_;
+        o.flags = 0;
+        emitFrame(AOP_NODE_SENSE, AOP_CROWBAR_CFG, &o, sizeof o, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_CALIBRATION: {
+        aop_calibration_t c{};
+        std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+        if (!simCalInit_) { for (auto &g : simCal_.gain_ppm) g = 1000000; simCalInit_ = true; }
+        if (c.flags & 4) { for (auto &g : simCal_.gain_ppm) g = 1000000; std::memset(simCal_.offset, 0, sizeof simCal_.offset); }
+        else if (c.flags & 1) { std::memcpy(simCal_.gain_ppm, c.gain_ppm, sizeof c.gain_ppm); std::memcpy(simCal_.offset, c.offset, sizeof c.offset); }
+        simCal_.saved = (c.flags & 2) ? 1 : (c.flags & 1) ? 0 : simCal_.saved;
+        emitFrame(AOP_NODE_SENSE, AOP_CALIBRATION, &simCal_, sizeof simCal_, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_RIPPLE_CMD: {   // sim: 100 Hz mains ripple + switching residue + noise
+        aop_ripple_cmd_t c{};
+        std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+        const int n = c.samples ? std::min<int>(c.samples, 8192) : 4000;
+        const double dt = std::max<uint32_t>(c.period_ns, c.rail == AOP_RAIL_N5 ? 7000 : 600) / 1e9;
+        const double amp[AOP_RAIL_COUNT] = {22, 9, 7, 30, 8, 12};
+        const int r = c.rail < AOP_RAIL_COUNT ? c.rail : 0;
+        QVector<int16_t> d(n);
+        int mn = 32767, mx = -32768;
+        double sq = 0;
+        for (int i = 0; i < n; i++) {
+            const double t = i * dt;
+            const double v = amp[r] * std::sin(2 * M_PI * 100 * t) + amp[r] * 0.25 * std::sin(2 * M_PI * 66000 * t) + noise(2);
+            d[i] = int16_t(std::lround(v));
+            mn = std::min<int>(mn, d[i]); mx = std::max<int>(mx, d[i]); sq += v * v;
+        }
+        aop_ripple_result_t res{};
+        res.ts_us = now(); res.rail = uint8_t(r); res.samples = uint16_t(n); res.period_ns = uint32_t(dt * 1e9);
+        const int nom[AOP_RAIL_COUNT] = {12000, 5000, 3300, -12000, -5000, 5000};
+        res.mean_mv = nom[r]; res.pp_mv = mx - mn; res.rms_ac_mv = int32_t(std::sqrt(sq / n)); res.freq_hz = 100;
+        res.corner_hz = r == AOP_RAIL_N5 ? 240 : 900000;
+        emitFrame(AOP_NODE_SENSE, AOP_RIPPLE_RESULT, &res, sizeof res, AOP_F_RESPONSE, hdr->seq);
+        for (int off = 0; off < n; off += 400) {
+            const int cnt = std::min(400, n - off);
+            QByteArray b(int(sizeof(aop_ripple_data_t)), 0);
+            aop_ripple_data_t h{uint16_t(off), uint16_t(cnt)};
+            std::memcpy(b.data(), &h, sizeof h);
+            b.append(reinterpret_cast<const char *>(d.constData() + off), cnt * 2);
+            emitFrame(AOP_NODE_SENSE, AOP_RIPPLE_DATA, b.constData(), uint16_t(b.size()));
+        }
+        break;
+    }
+    case AOP_LOAD_TEST_CMD: {   // sim: 1 A steps with a small droop, all rails at once
+        aop_load_test_cmd_t c{};
+        std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+        auto reply = [&](const aop_load_test_result_t &r, const QVector<int16_t> &d) {
+            QByteArray b(reinterpret_cast<const char *>(&r), int(sizeof r));
+            b.append(reinterpret_cast<const char *>(d.constData()), d.size() * 2);
+            emitFrame(AOP_NODE_SENSE, AOP_LOAD_TEST_RESULT, b.constData(), uint16_t(b.size()));
+        };
+        if (!(c.flags & AOP_RC_ARMED) || state_ != AOP_PS_IDLE) {
+            aop_load_test_result_t r{};
+            r.ts_us = now(); r.rail = 0xFF;
+            r.status = c.flags & AOP_RC_ARMED ? AOP_LT_PC_ON : AOP_LT_NOT_ARMED;
+            reply(r, {});
+            break;
+        }
+        const double nom[3] = {12050, 5040, 3320}, res[3] = {0.060, 0.030, 0.030}, load[3] = {12, 5, 3.4};
+        for (int k = 0; k < 3; k++) {
+            if (!(c.rail_mask & (1 << k))) continue;
+            aop_load_test_result_t r{};
+            QVector<int16_t> d(AOP_LT_SAMPLES);
+            const double amps = nom[k] / 1000 / load[k];
+            for (int i = 0; i < int(AOP_LT_SAMPLES); i++)
+                d[i] = int16_t(nom[k] - (i > int(AOP_LT_BASE) && i <= int(AOP_LT_BASE) + 22 ? amps * res[k] * 1000 : 0));
+            r.ts_us = now(); r.rail = uint8_t(k); r.samples = AOP_LT_SAMPLES;
+            r.base_mv = d[0]; r.min_mv = *std::min_element(d.begin(), d.end());
+            r.load_ma = uint32_t(amps * 1000); r.source_mohm = uint32_t((r.base_mv - r.min_mv) * 1000.0 / r.load_ma + 0.5);
+            reply(r, d);
+        }
+        break;
+    }
+    case AOP_TEST_CMD: {
+        aop_test_cmd_t c{};
+        std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+        testCmd(c, hdr->seq);
+        break;
+    }
+    case AOP_FW_BEGIN: case AOP_FW_CHUNK: case AOP_FW_END: {
+        aop_fw_status_t st{};
+        if (hdr->type == AOP_FW_BEGIN && hdr->len >= sizeof(aop_fw_begin_t)) {
+            aop_fw_begin_t b; std::memcpy(&b, payload, sizeof b);
+            upSize_ = b.target == 1 ? b.size : 0;
+            if (!upSize_) st.status = AOP_FWS_BAD_SIZE;
+        } else if (hdr->type == AOP_FW_CHUNK && hdr->len >= 4) {
+            std::memcpy(&st.offset, payload, 4);
+        } else if (hdr->type == AOP_FW_END) {
+            slotSize_[slotSeq_ % 2 ? 0 : 1] = upSize_;
+            slotSeq_++;
+        }
+        emitFrame(AOP_NODE_ISA, AOP_FW_STATUS, &st, sizeof st, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_ISA_RESET_REQ:
+        if (state_ == AOP_PS_RUNNING) {
+            postIdx_ = 0;
+            nextPost_ = now() + 300000;
+            uint8_t rs[9] = {};
+            uint64_t t = now();
+            std::memcpy(rs, &t, 8);
+            rs[8] = 1;
+            emitFrame(AOP_NODE_ISA, AOP_RESET_EDGE, rs, sizeof rs);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+void Simulator::powerOn(bool safe)
+{
+    if (state_ != AOP_PS_IDLE && state_ != AOP_PS_TRIPPED)
+        return;
+    safeMode_ = safe;
+    tOn_ = tStateChange_ = now();
+    state_ = AOP_PS_CARD_FEED;
+    std::memset(&timing_, 0xFF, sizeof timing_);
+    timing_.ts_us = tOn_;
+    timing_.monotonic_mask = 0x3F;
+    timing_.first_post = 0;
+    const double base[AOP_RAIL_COUNT] = {9000, 6000, 7000, 12000, 15000, 0};
+    for (int r = 0; r < AOP_RAIL_COUNT; r++) {
+        level_[r] = 0;
+        rise_us_[r] = base[r] * (safe ? 4.0 : 1.0) * (1.0 + noise(0.15));
+    }
+    flags_ &= ~(AOP_PSF_PSU_PG | AOP_PSF_PG_RELEASED);
+    postIdx_ = 0;
+    hangBeeped_ = false;
+    sendState();
+}
+
+void Simulator::logText(uint8_t src, const QString &t)
+{
+    QByteArray b = t.toUtf8();
+    b.prepend(char(1));
+    emitFrame(src, AOP_LOG_TEXT, b.constData(), uint16_t(b.size()));
+}
+
+// Mirrors the safety rules the sense firmware must enforce (REQUESTS.md R2).
+void Simulator::railCmd(const aop_rail_cmd_t &c, uint8_t seq)
+{
+    const uint8_t mask = c.on_mask & 0x0F;   // +12, +5, +3.3, -12 switchable
+    const bool has5 = mask & (1 << AOP_RAIL_P5);
+    const bool nonStandard = mask && mask != 0x0F && (!has5 || (mask & (1 << AOP_RAIL_P33) && !has5));
+    uint8_t ack[2] = {0, 0};
+    if (state_ != AOP_PS_IDLE && state_ != AOP_PS_MANUAL && state_ != AOP_PS_TRIPPED) {
+        logText(AOP_NODE_SENSE, "RAIL_CMD refused: automatic power sequence running - turn power OFF first");
+        ack[0] = 2;
+    } else if (nonStandard && !(c.flags & AOP_RC_ARMED)) {
+        logText(AOP_NODE_SENSE, "RAIL_CMD refused: non-standard rail combination needs ARM");
+        ack[0] = 1;
+    } else {
+        if (state_ != AOP_PS_MANUAL) { state_ = AOP_PS_MANUAL; tOn_ = now(); }
+        manualMask_ = mask;
+        manualPg_ = (c.flags & AOP_RC_RELEASE_PG) && (mask == 0x0F || (c.flags & AOP_RC_ARMED));
+        partialDeadline_ = nonStandard ? now() + uint64_t(c.partial_timeout_s ? c.partial_timeout_s : 10) * 1000000u : 0;
+        flags_ &= ~(AOP_PSF_FET_P12 | AOP_PSF_FET_P5 | AOP_PSF_FET_P33 | AOP_PSF_FET_N12 | AOP_PSF_PG_RELEASED);
+        if (mask & 1) flags_ |= AOP_PSF_FET_P12;
+        if (mask & 2) flags_ |= AOP_PSF_FET_P5;
+        if (mask & 4) flags_ |= AOP_PSF_FET_P33;
+        if (mask & 8) flags_ |= AOP_PSF_FET_N12;
+        if (manualPg_) flags_ |= AOP_PSF_PG_RELEASED;
+        if (!mask) state_ = AOP_PS_IDLE;
+        sendState();
+    }
+    emitFrame(AOP_NODE_SENSE, AOP_ACK, ack, 2, uint8_t(AOP_F_RESPONSE | (ack[0] ? AOP_F_ERROR : 0)), seq);
+}
+
+void Simulator::powerOff()
+{
+    state_ = AOP_PS_IDLE;
+    manualMask_ = 0;
+    manualPg_ = false;
+    partialDeadline_ = 0;
+    flags_ &= ~(AOP_PSF_PSU_PG | AOP_PSF_PG_RELEASED | AOP_PSF_FET_P12 | AOP_PSF_FET_P5 | AOP_PSF_FET_P33 |
+                AOP_PSF_FET_N12);
+    sendState();
+}
+
+void Simulator::trip(int rail, int cause, int value)
+{
+    aop_trip_event_t t{now(), uint8_t(rail < 0 ? 0xFF : rail), uint8_t(cause), value, 0};
+    powerOff();
+    state_ = AOP_PS_TRIPPED;
+    emitFrame(AOP_NODE_SENSE, AOP_TRIP_EVENT, &t, sizeof t);
+    sendState();
+}
+
+void Simulator::injectOvercurrent(int rail)
+{
+    if (state_ == AOP_PS_IDLE || state_ == AOP_PS_TRIPPED)
+        return;
+    if (state_ == AOP_PS_MANUAL && !(manualMask_ & (1 << rail)))
+        return;
+    trip(rail, 2, kLoad[rail] * 4);
+}
+
+void Simulator::sendState()
+{
+    aop_power_state_t s{now(), uint8_t(state_), 0, flags_};
+    emitFrame(AOP_NODE_SENSE, AOP_POWER_STATE, &s, sizeof s);
+}
+
+// Simulated Rev 2.17 test firmware: plausible bench values (card on USB-B, out of a PC).
+void Simulator::testCmd(const aop_test_cmd_t &c, uint8_t seq)
+{
+    aop_test_result_t r{};
+    r.test = c.test;
+    r.pass = 1;
+    auto jit = [](int v, int spread) { return v + int(QRandomGenerator::global()->bounded(2 * spread + 1)) - spread; };
+    switch (c.test) {
+    case AOP_T_ADC: {
+        const int v[8] = {0, 0, jit(-20, 10), jit(-30, 10), jit(4930, 15), jit(3301, 6), 0, jit(5020, 15)};
+        std::memcpy(r.v, v, sizeof v);
+        break;
+    }
+    case AOP_T_UART0_LOOP: case AOP_T_UART1_LOOP: r.v[0] = c.arg16 ? c.arg16 : 1000; break;
+    case AOP_T_SYNC_LOOP: r.v[0] = c.arg16 ? c.arg16 : 3; r.v[1] = jit(1000000, 3); break;
+    case AOP_T_FPGA_CONFIG:
+        if (!slotSize_[0] && !slotSize_[1]) { r.v[0] = 1; r.pass = 0; break; }
+        fpgaDone_ = true; r.v[1] = jit(48, 3); r.v[2] = int(slotSize_[0] ? slotSize_[0] : slotSize_[1]); break;
+    case AOP_T_FPGA_SLOT:
+        r.v[0] = slotSeq_ == 0 ? -1 : (slotSeq_ % 2 ? 1 : 0);   // even = A active, odd = B
+        r.v[1] = int(slotSize_[0]); r.v[2] = int(slotSize_[1]);
+        r.v[3] = slotSize_[0] ? 1 : 0; r.v[4] = slotSize_[1] ? 2 : 0;
+        r.pass = r.v[0] >= 0;
+        break;
+    case AOP_T_LINK_WALK: r.v[0] = r.v[1] = 0x3FF; r.pass = fpgaDone_; break;
+    case AOP_T_LINK_ECHO: r.v[0] = 0xF; r.pass = fpgaDone_; break;
+    case AOP_T_LINK_PRBS: {
+        const int secs = c.arg16 ? c.arg16 : 5;
+        r.v[0] = 2400 * 1024 * secs; r.v[2] = 2400; r.pass = fpgaDone_;
+        break;
+    }
+    case AOP_T_SNAPSHOT_STREAM: snapStream_ = c.arg8 != 0; break;
+    default: break;
+    }
+    emitFrame(AOP_NODE_ISA, AOP_TEST_RESULT, &r, sizeof r, AOP_F_RESPONSE, seq);
+}
+
+void Simulator::snapshotTick(uint64_t t)
+{
+    if (!snapStream_ || t < nextSnap_) return;
+    nextSnap_ = t + 50000;
+    aop_slot_snapshot_t s{};
+    s.ts_us = t;
+    s.fpga_done = fpgaDone_;
+    s.frame_ok = fpgaDone_;
+    // a "finger" walks over the lines: each line pulses high for ~0.3 s, one after another
+    const int line = int((t / 600000) % 90), on = (t / 300000) % 2;
+    if (on && line < 80) s.fpga_bits[line / 32] |= 1u << (line % 32);
+    if (on && line >= 80) s.rp_bits = uint16_t(1u << (line - 80));
+    s.fpga_bits[1] |= 1u << (34 - 32);   // RESET idles high in this sim
+    s.window_clocks = 1u << 20;
+    s.osc_count = uint32_t(14318180.0 * s.window_clocks / 10e6);
+    s.clk_count = uint32_t(8e6 * s.window_clocks / 10e6);
+    emitFrame(AOP_NODE_ISA, AOP_SLOT_SNAPSHOT, &s, sizeof s);
+}
+
+void Simulator::screenTick(uint64_t t)
+{
+    static const char *const page[] = {   // code page 437
+        "\x01 SIMULATED PC  BIOS v1.00", "", "  \xC9\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCB\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xBB",
+        "  \xBA Memory   \xBA 65536K \xBA", "  \xCC\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCE\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xB9",
+        "  \xBA Drive A: \xBA 1.44M  \xBA", "  \xC8\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCA\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xBC",
+        "", "  \xDB\xDB\xDB\xDB\xB2\xB2\xB1\xB1\xB0\xB0 \xDC\xDF\xDC\xDF \xF6 \xF1 \xE3", "", "Starting MS-DOS...", "", "A:\\>dir"};
+    if (t < nextScr_) return;
+    nextScr_ = t + 100000;
+    if (scrLine_ < 25) {   // one line every 100 ms, each in its own colour
+        const char *l = scrLine_ < int(sizeof page / sizeof page[0]) ? page[scrLine_] : scrLine_ == 20 ? "A:\\>_test ok" : "";
+        const int n = int(std::strlen(l));
+        for (int c = 0; c < 80; c++) {
+            aop_scr_put(&simScr_, uint32_t(scrLine_ * 80 + c) * 2, uint8_t(c < n ? l[c] : ' '));
+            aop_scr_put(&simScr_, uint32_t(scrLine_ * 80 + c) * 2 + 1, uint8_t(scrLine_ == 0 ? 0x1F : 7 + scrLine_ % 9));
+        }
+        scrLine_++;
+    }
+    uint8_t b[AOP_MAX_PAYLOAD];
+    size_t n;
+    while (scrSend_ && (n = aop_scr_take(&simScr_, 0, b, sizeof b)) != 0) emitFrame(AOP_NODE_ISA, AOP_SCREEN_DATA, b, uint16_t(n));
+}
+
+void Simulator::tick()
+{
+    const uint64_t t = now();
+    snapshotTick(t);
+    screenTick(t);
+    const uint64_t inState = t - tStateChange_;
+    auto enter = [&](int st) { state_ = st; tStateChange_ = t; sendState(); };
+
+    switch (state_) {
+    case AOP_PS_CARD_FEED:
+        if (inState > 50000) {
+            flags_ |= AOP_PSF_FET_P12 | AOP_PSF_FET_P5 | AOP_PSF_FET_P33 | AOP_PSF_FET_N12;
+            enter(AOP_PS_RAMP);
+        }
+        break;
+    case AOP_PS_RAMP: {
+        bool all = true;
+        for (int r = 0; r < AOP_RAIL_COUNT - 1; r++) {
+            double before = level_[r];
+            level_[r] = std::min(1.0, double(inState) / rise_us_[r]);
+            int32_t rel = int32_t(t - tOn_);
+            if (before < 0.1 && level_[r] >= 0.1) timing_.t10[r] = rel;
+            if (before < 0.9 && level_[r] >= 0.9) timing_.t90[r] = rel;
+            all = all && level_[r] >= 1.0;
+        }
+        if (all) enter(AOP_PS_PG_HOLD);
+        break;
+    }
+    case AOP_PS_PG_HOLD:
+        if (!(flags_ & AOP_PSF_PSU_PG) && inState > 240000) {
+            flags_ |= AOP_PSF_PSU_PG;
+            timing_.psu_pg = int32_t(t - tOn_);
+            sendState();
+        }
+        if ((flags_ & AOP_PSF_PSU_PG) && t - tOn_ > uint64_t(timing_.psu_pg) + 100000) {
+            flags_ |= AOP_PSF_PG_RELEASED;
+            timing_.pg_release = int32_t(t - tOn_);
+            enter(AOP_PS_RUNNING);
+            emitFrame(AOP_NODE_SENSE, AOP_POWERUP_TIMING, &timing_, sizeof timing_);
+            uint8_t rs[9] = {};
+            std::memcpy(rs, &t, 8);
+            emitFrame(AOP_NODE_ISA, AOP_RESET_EDGE, rs, sizeof rs);   // reset released
+            nextPost_ = t + 2000;
+        }
+        break;
+    case AOP_PS_RUNNING:
+        if (postIdx_ < postSeq_.size() && t >= nextPost_) {
+            const uint8_t code = postSeq_[postIdx_];
+            const bool hung = hangCode_ >= 0 && postIdx_ > 0 && postSeq_[postIdx_ - 1] == hangCode_;
+            if (hung && !hangBeeped_) {        // simulated memory-error style pattern: 1 long, 3 short
+                hangBeeped_ = true;
+                scheduleBeeps(t + 400000, {600, 150, 150, 150});
+            }
+            if (!hung) {
+                aop_post_code_t pc{t, 0x80, code, 0};
+                postWrites_.push_back({qint64(t) * 1000, code});
+                while (!postWrites_.isEmpty() && postWrites_.front().first < qint64(t) * 1000 - 5000000000LL)
+                    postWrites_.pop_front();
+                emitFrame(AOP_NODE_ISA, AOP_POST_CODE, &pc, sizeof pc);
+                postIdx_++;
+                nextPost_ = t + 20000 + QRandomGenerator::global()->bounded(350000);
+                if (postIdx_ == postSeq_.size()) scheduleBeeps(t + 150000, {120});   // POST done: one short beep
+                // serial snoop (R57): a little console output during and after POST
+                if (postIdx_ == 3) serialOut(t, AOP_SER_COM1, "\r\nATX OVP SIM BIOS v1.0  (c) 2026\r\n");
+                if (postIdx_ == postSeq_.size() / 2) serialOut(t, AOP_SER_COM1, "Memory test: 640K OK\r\n");
+                if (postIdx_ == postSeq_.size()) {
+                    serialOut(t, AOP_SER_COM1, "Starting MS-DOS...\r\n\r\nC:\\>TESTBUS /COM1\r\nBus test 1/3 PASS\r\n");
+                    serialOut(t, AOP_SER_E9, "debugcon: int13 ok\n");
+                }
+            }
+        }
+        break;
+    case AOP_PS_MANUAL: {
+        const double dt = double(t - lastTick_);
+        for (int r = 0; r < AOP_RAIL_COUNT - 1; r++) {
+            const int bit = (r == AOP_RAIL_N5) ? AOP_RAIL_N12 : r;      // -5 V follows -12 V
+            if (manualMask_ & (1 << bit)) level_[r] = std::min(1.0, level_[r] + dt / 8000.0);
+            else level_[r] *= 0.97;
+        }
+        if (partialDeadline_ && t >= partialDeadline_) {
+            logText(AOP_NODE_SENSE, "Partial-rail time limit reached - all rails off");
+            trip(-1, 9, 0);
+        }
+        break;
+    }
+    case AOP_PS_OFF_WAIT:
+        if (inState > 2000000) {
+            state_ = AOP_PS_IDLE;
+            powerOn(false);
+        }
+        break;
+    default:
+        break;
+    }
+
+    if (state_ == AOP_PS_IDLE || state_ == AOP_PS_TRIPPED || state_ == AOP_PS_OFF_WAIT)
+        for (int r = 0; r < AOP_RAIL_COUNT - 1; r++)
+            level_[r] *= 0.97;   // decay through the motherboard's load
+
+    lastTick_ = t;
+    if (capturing_) captureTick(t);
+    while (!beeps_.isEmpty() && t >= beeps_.front().first + beeps_.front().second) {
+        aop_beep_t b{beeps_.front().first, beeps_.front().second, 896, 0, 0};
+        emitFrame(AOP_NODE_ISA, AOP_BEEP_EVENT, &b, sizeof b);
+        beeps_.pop_front();
+    }
+
+    if (t >= nextLink_) {
+        nextLink_ = t + 1000000;
+        aop_sense_status_t st{};
+        st.ts_us = t; st.hw_rev = 15; st.rev_bits = 0xFF; st.arm_switch = 1;
+        st.parts = AOP_SPART_EXP | AOP_SPART_FLASH | AOP_SPART_EXP2 | AOP_SPART_INA;
+        st.flags = AOP_SSF_VALID | AOP_SSF_5VSB_ON | AOP_SSF_CARD_PWR;
+        st.temp_c10[0] = int16_t(312 + noise(4) + (state_ == AOP_PS_RUNNING ? 60 : 0));
+        st.temp_c10[1] = int16_t(298 + noise(4) + (state_ == AOP_PS_RUNNING ? 35 : 0));
+        st.card_feed_mv = uint16_t(4960 + noise(10)); st.vdda_mv = 3301; st.flash_id = 0xEF4018;
+        if (state_ == AOP_PS_RUNNING) { st.pg_hold_ms = 412; st.pg_release_cause = 1; }
+        emitFrame(AOP_NODE_SENSE, AOP_SENSE_STATUS, &st, sizeof st);
+        aop_link_stats_t ls{};
+        ls.ts_us = t; ls.usb_speed = 1; ls.cat6_up = 1; ls.cat6_baud = 2000000;
+        ls.cat6_frames_ok = framesTx_ / 3; ls.cat6_rtt_us = uint16_t(380 + noise(40));
+        ls.usb_frames_tx = framesTx_;
+        emitFrame(AOP_NODE_SENSE, AOP_LINK_STATS, &ls, sizeof ls);
+        ls.sync_offset_us = 37; ls.sync_drift_ppb = 1200;
+        emitFrame(AOP_NODE_ISA, AOP_LINK_STATS, &ls, sizeof ls);
+    }
+
+    if (t >= nextSamples_) {
+        nextSamples_ = t + 20000;
+        aop_rail_samples_t s{};
+        s.ts_us = t;
+        const bool running = state_ == AOP_PS_RUNNING;
+        for (int r = 0; r < AOP_RAIL_COUNT; r++) {
+            double lvl = (r == AOP_RAIL_5VSB) ? 1.0 : level_[r];
+            double ripple = std::abs(kNominal[r]) * 0.004;
+            s.mv_psu[r] = int32_t(kNominal[r] + noise(ripple));
+            s.mv[r] = int32_t(kNominal[r] * lvl + noise(ripple) * lvl);
+            double load = kLoad[r] * lvl * (running ? 1.0 + 0.15 * std::sin(double(t) / 3e5 + r) : 0.6);
+            s.ma[r] = int32_t(load + noise(kLoad[r] * 0.03));
+            if (kNominal[r] < 0) s.ma[r] = -std::abs(s.ma[r]);
+        }
+        emitFrame(AOP_NODE_SENSE, AOP_RAIL_SAMPLES, &s, sizeof s);
+    }
+
+    if (t >= nextVitals_) {
+        nextVitals_ = t + 100000;
+        aop_bus_vitals_t v{};
+        v.ts_us = t;
+        v.window_us = 100000;
+        v.osc_hz = 14318180;
+        if (state_ == AOP_PS_RUNNING) {
+            v.clk_hz = 8000000 + uint32_t(noise(200));
+            v.state = 0x18;
+            v.io_rd = 1200 + QRandomGenerator::global()->bounded(800);
+            v.io_wr = 900 + QRandomGenerator::global()->bounded(600);
+            v.mem_rd = 40000 + QRandomGenerator::global()->bounded(20000);
+            v.mem_wr = 15000 + QRandomGenerator::global()->bounded(5000);
+            v.refresh = 6600;    // ~15 us refresh
+            v.irq_seen = uint16_t(QRandomGenerator::global()->bounded(2) ? 0x0040 : 0x0010);
+        } else if (state_ == AOP_PS_PG_HOLD || state_ == AOP_PS_RAMP) {
+            v.state = 0x01 | 0x08;  // in reset, OSC present
+        }
+        if (state_ != AOP_PS_IDLE && state_ != AOP_PS_TRIPPED)
+            emitFrame(AOP_NODE_ISA, AOP_BUS_VITALS, &v, sizeof v);
+    }
+
+    if (t >= nextSync_) {
+        nextSync_ += 1000000;
+        aop_sync_t m{pulse_, t}, e{pulse_, t + 37};   // ISA clock 37 us off for the demo
+        emitFrame(AOP_NODE_SENSE, AOP_SYNC_MARK, &m, sizeof m);
+        emitFrame(AOP_NODE_ISA, AOP_SYNC_EDGE, &e, sizeof e);
+        pulse_++;
+    }
+}
+
+// ---------------------------------------------------------------- logic analyser simulation
+void Simulator::sendEdges(const QVector<QPair<qint64, QPair<int, int>>> &edges, uint8_t flags)
+{
+    const uint32_t per = cap_.period_ns ? cap_.period_ns : 10;
+    int i = 0;
+    do {
+        uint8_t buf[AOP_MAX_PAYLOAD];
+        aop_edge_hdr_t h{};
+        h.t0_ns = uint64_t(lastEdgeNs_);
+        h.period_ns = per;
+        h.flags = flags;
+        const int maxRec = int((AOP_MAX_PAYLOAD - sizeof h) / sizeof(aop_edge_t));
+        int n = 0;
+        qint64 cur = lastEdgeNs_;
+        while (i < edges.size() && n < maxRec - 1) {
+            qint64 ticks = (edges[i].first - cur) / per;
+            if (ticks < 0) ticks = 0;
+            if (ticks > 65535) {   // overflow record
+                aop_edge_t ov{65535, 0xFF, 0};
+                std::memcpy(buf + sizeof h + n * sizeof ov, &ov, sizeof ov);
+                n++;
+                cur += qint64(65535) * per;
+                continue;
+            }
+            aop_edge_t e{uint16_t(ticks), uint8_t(edges[i].second.first), uint8_t(edges[i].second.second)};
+            std::memcpy(buf + sizeof h + n * sizeof e, &e, sizeof e);
+            n++;
+            cur += ticks * per;
+            i++;
+        }
+        h.count = uint16_t(n);
+        if (i < edges.size()) h.flags &= ~4u;   // end flag only on the last frame
+        std::memcpy(buf, &h, sizeof h);
+        emitFrame(AOP_NODE_ISA, AOP_EDGE_STREAM, buf, uint16_t(sizeof h + n * sizeof(aop_edge_t)));
+        lastEdgeNs_ = cur;
+        flags &= ~1u;
+    } while (i < edges.size());
+}
+
+void Simulator::captureTick(uint64_t t_us)
+{
+    const qint64 tns = qint64(t_us) * 1000;
+    if (tns <= lastGenNs_) return;
+    const bool running = state_ == AOP_PS_RUNNING || (state_ == AOP_PS_MANUAL && manualPg_);
+    const bool inReset = !running && state_ != AOP_PS_IDLE && state_ != AOP_PS_TRIPPED;
+    QVector<QPair<qint64, QPair<int, int>>> out;
+    if (cap_.mode != AOP_CAP_TRIGGERED) {
+        // Same budget as a USB Full Speed link: ~1 MB/s / 4-byte records = 250k edges/s
+        const qint64 budget = std::max<qint64>(1, 250000 * (tns - lastGenNs_) / 1000000000LL);
+        bool lost = false;
+        SimBus::gen(lastGenNs_, tns, running, inReset, postWrites_, lvl_, [&](int pin, qint64 t, int l) {
+            if (!selected(pin)) return true;
+            if (out.size() >= budget) { lost = true; return false; }
+            out.push_back({t, {pin, l}});
+            return true;
+        });
+        if (out.isEmpty()) {   // nothing changed: still advance the time base so the view scrolls
+            const qint64 per = cap_.period_ns ? cap_.period_ns : 10;
+            lastEdgeNs_ += ((tns - lastEdgeNs_) / per) * per;
+        }
+        sendEdges(out, lost ? 2 : 0);
+    } else {
+        const qint64 pre = qint64(cap_.window_ns) * cap_.pre_trigger_pct / 100, post = qint64(cap_.window_ns) - pre;
+        if (trigT_ < 0) {
+            SimBus::gen(lastGenNs_, tns, running, inReset, postWrites_, lvl_, [&](int pin, qint64 t, int l) {
+                if (trigT_ < 0 && pin == cap_.trig_pin &&
+                    (cap_.trig_edge == AOP_TRIG_ANY || (cap_.trig_edge == AOP_TRIG_RISING && l == 1) ||
+                     (cap_.trig_edge == AOP_TRIG_FALLING && l == 0)))
+                    trigT_ = t;
+                return true;
+            });
+            if (trigT_ >= 0) {
+                uint8_t st[2] = {3, 0};
+                emitFrame(AOP_NODE_ISA, AOP_CAPTURE_STATUS, st, 2);
+            }
+        } else if (tns >= trigT_ + post) {
+            int l2[128];
+            SimBus::idleLevels(l2, running || inReset, inReset);
+            QVector<QPair<qint64, QPair<int, int>>> snap;
+            const qint64 a = trigT_ - pre;
+            // warm-up 20 us before the window so bus lines have real values, then snapshot at the window start
+            SimBus::gen(a - 20000, a, running, inReset, postWrites_, l2, [](int, qint64, int) { return true; });
+            for (int p = 0; p < 128; p++) if (selected(p)) snap.push_back({a, {p, l2[p] < 0 ? 0 : l2[p]}});
+            lastEdgeNs_ = a;
+            sendEdges(snap, 1);
+            SimBus::gen(a, trigT_ + post, running, inReset, postWrites_, l2, [&](int pin, qint64 t, int l) {
+                if (!selected(pin)) return true;
+                if (out.size() >= 400000) return false;
+                out.push_back({t, {pin, l}});
+                return true;
+            });
+            sendEdges(out, 4);
+            capturing_ = false;
+            uint8_t st[2] = {4, 0};
+            emitFrame(AOP_NODE_ISA, AOP_CAPTURE_STATUS, st, 2);
+        }
+    }
+    lastGenNs_ = tns;
+}
+
+void Simulator::serialOut(uint64_t t, uint8_t port, const char *text)
+{
+    const int n = int(std::strlen(text));
+    QByteArray b(int(sizeof(aop_serial_hdr_t)), 0);
+    aop_serial_hdr_t h{t, port, uint8_t(n), 0};
+    std::memcpy(b.data(), &h, sizeof h);
+    b.append(text, n);
+    emitFrame(AOP_NODE_ISA, AOP_SERIAL_DATA, b.constData(), uint16_t(b.size()));
+}
+
+void Simulator::scheduleBeeps(uint64_t t, const QVector<int> &pattern)
+{
+    for (int ms : pattern) {
+        beeps_.push_back({t, uint32_t(ms) * 1000u});
+        t += uint64_t(ms + 250) * 1000u;
+    }
+}
