@@ -27,6 +27,7 @@ Open hardware for monitoring, driving and recovering vintage x86 PCs from the IS
 **Hard drive emulation** (🔌 wired, no software yet)
 - 16-bit IDE disk at 1F0h on IRQ14, from images on the host PC
 - 8-bit XT-IDE style disk with its own option ROM for XT-class machines
+- Planned: a folder in the desktop app that the test PC sees as a hard drive, so files can be dragged and dropped from the host PC straight onto the test PC's disk
 
 **Floppy** (floppy modules on the ROM cable)
 - 🧪 Emulate: the card is drive A or B for the PC's own controller, 360 KB to 2.88 MB images
