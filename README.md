@@ -69,4 +69,4 @@ Open hardware for monitoring, driving and recovering vintage x86 PCs from the IS
 
 **Keyboard module (v7f2)**
 - ESP32-S3 module in the PC's keyboard port with passthrough for the real keyboard
-- ✅ XT (set 1) and AT/PS/2 (set 2) scan codes over the wireless link; 🔌 typing into the PC, USB or BLE keyboard input
+- ✅ XT (set 1) and AT/PS/2 (set 2) scan codes over the wireless link; 🔌 typing into the test PC from the host (or a USB/BLE keyboard), so you only need one keyboard and mouse for both the host and the PC under test
