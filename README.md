@@ -26,7 +26,7 @@ None of these revisions has been built yet. Features are marked:
 ## Capabilities
 
 **Bus capture and analysis**
-- ✅ Port 80h POST codes, live with their meanings; 🧪 two POST ports at once
+- ✅ Port 80h POST codes, live with their meanings and timestamps; 🧪 side-by-side comparison of the last 8 boots, with the time spent on each code and differing codes highlighted; 🧪 two POST ports at once
 - 🧪 Full 16-bit ISA logic analyser on a Spartan-6 XC6SLX25T: every I/O, memory, DMA and refresh cycle logged at 10 ns steps, with search, address triggers and VCD/CSV export (the 16-bit lines need three hand-soldered SN74LVTH245A chips)
 - ✅ Bus health: clock speeds, cycle counts, IRQ and DMA activity
 - ✅ Listens to what the PC sends to its own COM1–4 and to debug port E9h (listen-only)
@@ -38,7 +38,8 @@ None of these revisions has been built yet. Features are marked:
 - 🧪 Two-way COM port: an emulated 16550 at 3F8h/2F8h/3E8h/2E8h that the PC reads and writes like a real serial port, bridged to a window or TCP port on the host (needs the `card.py` script running on the host)
 - 🧪 Option ROM serving (8 KB, D0000h by default)
 - 📋 Planned: ISA network card emulation (such as NE2000), bridging the vintage PC onto the LAN over the card's Gigabit Ethernet or ESP32-C3 Wi-Fi
-- ✅ Presses the PC's reset button for automatic reset-and-check loops; 🔌 power button
+- ✅ Presses the PC's reset button for automatic reset-and-check loops
+- 🔌 Power button circuit for ATX PCs, with the case button still working; 📋 short press (on or soft off), long press (forced off) and automatic power-cycle loops; 🧪 power-cycle loops through the ATX sense board
 
 **BIOS ROM tools** (plug-in adaptors rev E6: DIP24, DIP28, DIP32, PLCC32; 2716 through 27C080 and 28F/29F/39SF flash; software covers 8–256 KB, so 2716, 2732, 27C040 and 27C080 are 🔌)
 - ✅ Copies option and system ROMs off the bus while the PC boots (only ROMs whose data reaches the ISA slot)
@@ -60,7 +61,7 @@ None of these revisions has been built yet. Features are marked:
 
 **Video**
 - ✅ Live text screen from an ISA video card, read off the bus (🧪 colour on rev 18)
-- 🧪 Acts as the PC's graphics card: Tseng ET4000AX with 1 MB in onboard PSRAM, text 80x25/80x50, CGA/EGA/VGA modes, SVGA up to 1024x768 in 256 colours, sent over Gigabit Ethernet to a viewer. Needs a 486 or later with every other graphics card removed; the debug functions are off while it runs, and Windows hasn't been tried
+- 🧪 Acts as the PC's graphics card: a Tseng ET4000AX look-alike with 1 MB in onboard PSRAM. Text 80x25/80x50, standard CGA/EGA/VGA modes and SVGA up to 1024x768 in 256 colours, sent over Gigabit Ethernet to a viewer on another PC. Its video BIOS needs a 486 or later, every other graphics card must be removed, and the debug functions are off while it runs. DOS and Doom have run on an emulated PC; Windows hasn't been tried
 - No VGA or HDMI connector; for VLB, PCI and AGP video, use an external capture dongle
 
 **Sound card testing**
