@@ -58,6 +58,13 @@ QWidget *ProtectionDialog::buildThresholds()
         g->addWidget(oc_[r], r + 1, 2);
     }
     v->addLayout(g);
+    thrKeep_ = new QCheckBox(tr("Keep these trip points after a restart"));
+    thrKeep_->setObjectName("keepThresholds");
+    thrKeep_->setToolTip(tr("Ticked: \"Send to board\" also stores the values on the sense board, and they are used at every start.\n"
+                             "Not ticked: the values last until the board restarts, then the defaults come back.\n"
+                             "Switch the PC side off before you change this. Crowbar settings are never kept."));
+    thrKeep_->setEnabled(false);   // until the board says that it has the option
+    v->addWidget(thrKeep_);
     auto *h = new QHBoxLayout;
     auto *rd = new QPushButton(tr("Read from board"));
     auto *wr = new QPushButton(tr("Send to board"));
@@ -99,14 +106,26 @@ void ProtectionDialog::setHwRev(int rev)
                           .arg(rev == 1 ? QString() : tr(" On an AT supply the +12 V limit is 7 A.")));
 }
 
+QString ProtectionDialog::keepText(int state)
+{
+    if (state < 0) return tr("Keeping them after a restart needs sense firmware 0.5.3 or newer.");
+    QString s;
+    if (state & AOP_THS_FAILED) s = tr("<b style='color:#FF6060'>The stored trip points were NOT changed.</b> Switch the PC side off and send again. ");
+    if (state & AOP_THS_BAD) return s + tr("<b style='color:#FF6060'>The stored trip points were not usable, so the board started with its defaults.</b> Check the values and send them again.");
+    if (!(state & AOP_THS_KEEP)) return s + tr("Not kept: the defaults come back at the next restart.");
+    return s + (state & AOP_THS_MATCH ? tr("Kept: the board uses them again after a restart.")
+                                      : tr("Only until the next restart: the board has other values stored and will go back to those."));
+}
+
 void ProtectionDialog::sendThresholds()
 {
     if (!link_) { thrState_->setText(tr("Not connected.")); return; }
-    aop_thresholds_t t{};
+    aop_thresholds2_t t{};
     for (int r = 0; r < 3; r++) {
         t.comp_mv[r] = uint16_t(ov_[r]->value() * s_->ovPinPerV[r] + 0.5);
         t.comp_mv[3 + r] = uint16_t(oc_[r]->value() * s_->ocPinPerA + 0.5);
     }
+    if (thrKeep_->isEnabled()) t.cmd = thrKeep_->isChecked() ? AOP_THC_KEEP : thrStored_ ? AOP_THC_FORGET : AOP_THC_NONE;
     thrState_->setText(tr("Sent - waiting for the board's read-back..."));
     link_->send(AOP_NODE_SENSE, AOP_THRESHOLDS, &t, sizeof t);
 }
@@ -261,7 +280,16 @@ void ProtectionDialog::onFrame(const Frame &f)
             oc_[r]->setValue(oc);
             s << QString("%1: OV %2 V, OC %3 A").arg(kRail3[r]).arg(ov, 0, 'f', 2).arg(oc, 0, 'f', 1);
         }
-        thrState_->setText(tr("Board now: %1").arg(s.join("   ")));
+        int state = -1;
+        if (f.payload.size() >= int(sizeof(aop_thresholds2_t))) {
+            aop_thresholds2_t t2;
+            std::memcpy(&t2, f.payload.constData(), sizeof t2);
+            if (t2.state & AOP_THS_VALID) state = t2.state;
+        }
+        thrStored_ = state >= 0 && (state & (AOP_THS_KEEP | AOP_THS_BAD));
+        thrKeep_->setEnabled(state >= 0);
+        thrKeep_->setChecked(state >= 0 && (state & (AOP_THS_KEEP | AOP_THS_BAD)));
+        thrState_->setText(tr("Board now: %1").arg(s.join("   ")) + "<br>" + keepText(state));
     } else if (f.hdr.type == AOP_CROWBAR_CFG && f.payload.size() >= int(sizeof(aop_crowbar_cfg_t))) {
         aop_crowbar_cfg_t c;
         std::memcpy(&c, f.payload.constData(), sizeof c);

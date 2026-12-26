@@ -19,6 +19,7 @@ public:
     struct Scale { double ovPinPerV[3], ovMaxV[3], ocPinPerA, ocMaxA[3], ocDefA[3]; };
     static const Scale &scaleFor(int hwRev);
     void readAll();
+    static QString keepText(int state);   // the board's answer about the stored trip points; -1 = firmware without the option
 
 private:
     QWidget *buildThresholds();
@@ -31,7 +32,8 @@ private:
     int rev_ = -1;
     const Scale *s_ = nullptr;
     QDoubleSpinBox *ov_[3] = {}, *oc_[3] = {}, *cb_[3] = {};
-    QCheckBox *cbArm_[3] = {};
+    QCheckBox *cbArm_[3] = {}, *thrKeep_ = nullptr;
+    bool thrStored_ = false;   // the board has a stored set (good or damaged)
     QLabel *thrNote_ = nullptr, *thrState_ = nullptr, *cbState_ = nullptr, *calState_ = nullptr;
     QTableWidget *cal_ = nullptr;
 };

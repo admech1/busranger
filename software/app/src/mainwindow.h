@@ -92,6 +92,7 @@ private:
     class SerialPanel *serial_ = nullptr;      // R57
     class SnoopPanel *snoop_ = nullptr;        // monitor v8: CMOS / LPT / KBC / POST ports / ROM snoop
     class CapturePanel *capture_ = nullptr;    // rev 15: USB 2.0 / Ethernet stream
+    bool simScreenShown_ = false;
     class ScreenPanel *screen_ = nullptr;      // R9: live text screen (monitor v10)
     class PostLibraryDialog *postLib_ = nullptr;
     QString postLibBase_;

@@ -97,7 +97,7 @@ on the wire: COBS(raw frame) followed by 0x00
 | 0x0205 | RIPPLE_RESULT | SENSE->host | per rail p-p, RMS, dominant frequency |
 | 0x0206 | POWER_CMD | host->SENSE | ON / OFF / SAFE_FIRST_POWERUP / CYCLE |
 | 0x0207 | ESTOP | host->SENSE | immediate break, highest priority, no ACK wait |
-| 0x0208 | THRESHOLDS_GET / SET | host<->SENSE | OV/UV/OC per rail, PG timeout, ramp |
+| 0x0208 | THRESHOLDS_GET / SET | host<->SENSE | comparator trip points in pin mV (all zero = read back). Optional 2 more bytes (`aop_thresholds2_t`, fw-sense 0.5.3): keep them after a restart, forget them, and the state of that option |
 | 0x0209 | EVENT_LOG_READ | host<->SENSE | flash event log pages |
 | 0x020B | SENSE_STATUS | SENSE->host | 1 Hz: Rev A parts fitted (expander, flash), rev ID, ARM switch, NTC temperatures, INA180 zero offsets, card feed voltage, last PG hold time and why it was released |
 | 0x020C | CROWBAR_CFG | host<->SENSE | R46 crowbar trip points (PC-side mV, +12/+5/+3.3), per-rail arm mask, default disarmed |

@@ -1280,6 +1280,7 @@ QStringList MainWindow::senseWarnings(const aop_sense_status_t &st)
     QStringList w;
     if (!(st.flags & AOP_SSF_VALID)) return w;
     if (st.flags & AOP_SSF_PSU_BAD) w << tr("SUPPLY UNSTABLE: IT MAY NEED A MINIMUM LOAD");
+    if (st.flags & AOP_SSF_THR_BAD) w << tr("STORED TRIP POINTS LOST: DEFAULTS IN USE");
     if (!(st.parts & AOP_SPART_EXP2)) w << tr("NO EXPANDER 2");
     if (!(st.parts & AOP_SPART_INA)) w << tr("CURRENT SENSOR MISSING");
     if (st.flags & AOP_SSF_EOFF) w << tr("E-OFF OPEN");
@@ -1503,6 +1504,18 @@ void MainWindow::onPowerState(const aop_power_state_t &s)
     powerFlags_ = s.flags;
     railBox_->setPower(s.state, s.flags);
     stateLbl_->setText(name);
+    if (changed && s.state == AOP_PS_RUNNING && !simScreenShown_ && qobject_cast<SimLink *>(link_)) {
+        // Demo: open the simulated PC's screen once by itself, over the graphs, so that the power buttons stay free
+        simScreenShown_ = true;
+        if (!screen_->isVisible()) {
+            const QWidget *over = events_->parentWidget() ? events_->parentWidget()->parentWidget() : this;
+            screen_->setAttribute(Qt::WA_ShowWithoutActivating);
+            screen_->resize(640, 540);
+            screen_->move(over->mapToGlobal(QPoint(40, 40)));
+            screen_->show();
+            screen_->setAttribute(Qt::WA_ShowWithoutActivating, false);
+        }
+    }
     stateLbl_->setProperty("level", s.state == AOP_PS_TRIPPED ? "bad" : s.state == AOP_PS_RUNNING ? "good"
                                     : s.state == AOP_PS_IDLE ? "idle" : "busy");
     stateLbl_->style()->unpolish(stateLbl_);

@@ -7,6 +7,7 @@
 #include <QTabWidget>
 #include <QPushButton>
 #include <QCheckBox>
+#include <QThread>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QTranslator>
@@ -17,6 +18,7 @@
 #include "ripplepanel.h"
 #include "capturepanel.h"
 #include "screenpanel.h"
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -131,11 +133,13 @@ int main(int argc, char **argv)
         ProtectionDialog dlg;
         RipplePanel pan;
         aop_thresholds_t thr{};
+        int keepState = -1;
         QString now;
         QObject::connect(&link, &Link::frameReceived, &app, [&](const Frame &f) {
             dlg.onFrame(f);
             pan.onFrame(f);
             if (f.hdr.type == AOP_THRESHOLDS) std::memcpy(&thr, f.payload.constData(), sizeof thr);
+            if (f.hdr.type == AOP_THRESHOLDS && f.payload.size() >= int(sizeof(aop_thresholds2_t))) keepState = uint8_t(f.payload[int(offsetof(aop_thresholds2_t, state))]);
         });
         dlg.setLink(&link);
         pan.setLink(&link);
@@ -146,6 +150,23 @@ int main(int argc, char **argv)
             const uint16_t want[6] = {2200, 2875, 2469, 1350, 1500, 1500};
             bool ok = true;
             for (int i = 0; i < 6; i++) { std::printf("threshold %d: %u mV, firmware default %u\n", i, thr.comp_mv[i], want[i]); ok &= thr.comp_mv[i] == want[i]; }
+            // Option "keep after a restart": box, request and answer, then an answer from firmware without it
+            auto *keep = dlg.findChild<QCheckBox *>("keepThresholds");
+            QPushButton *send = nullptr;
+            for (auto *b : keep->parentWidget()->findChildren<QPushButton *>()) if (b->text() == "Send to board") send = b;   // same tab as the box
+            const auto settle = [] { for (int i = 0; i < 20; i++) { QApplication::processEvents(); QThread::msleep(5); } };
+            const bool k0 = keep && keep->isEnabled() && !keep->isChecked();
+            keep->setChecked(true); keepState = -1; send->click(); settle();
+            const bool k1 = keepState == (AOP_THS_VALID | AOP_THS_KEEP | AOP_THS_MATCH) && keep->isChecked();
+            keep->setChecked(false); keepState = -1; send->click(); settle();
+            const bool k2 = keepState == AOP_THS_VALID && !keep->isChecked();
+            Frame old;
+            old.hdr.src = AOP_NODE_SENSE; old.hdr.type = AOP_THRESHOLDS;
+            old.payload = QByteArray(reinterpret_cast<const char *>(want), sizeof want);
+            dlg.onFrame(old);
+            const bool k3 = !keep->isEnabled() && !keep->isChecked();
+            std::printf("keep option: off at first %d, stored %d, forgotten %d, older firmware %d (last answer %02X)\n", k0, k1, k2, k3, unsigned(keepState));
+            ok &= k0 && k1 && k2 && k3;
             const QString t = pan.resultText();
             std::printf("%s\n", t.toUtf8().constData());
             ok &= t.count("source resistance") == 3;
@@ -156,6 +177,8 @@ int main(int argc, char **argv)
             st.flags |= AOP_SSF_PSU_BAD;
             std::printf("%s\n", MainWindow::senseWarnings(st).join(" | ").toUtf8().constData());
             ok &= MainWindow::senseWarnings(st).join("").contains("minimum load", Qt::CaseInsensitive);
+            st.flags = AOP_SSF_VALID | AOP_SSF_THR_BAD;
+            ok &= MainWindow::senseWarnings(st).join("").contains("trip points", Qt::CaseInsensitive);
             ok &= ProtectionDialog::scaleFor(1).ocPinPerA == 200.0;   // Rev A boards keep their own scale
             std::printf("sense test: %s\n", ok ? "ok" : "FAIL");
             std::fflush(stdout);
@@ -180,19 +203,25 @@ int main(int argc, char **argv)
         QTimer::singleShot(300, &w, [&w] {
             for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Connect") b->click();
         });
-        QTimer::singleShot(5000, &w, [&w] {
+        QTimer::singleShot(800, &w, [&w] {
+            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Power ON") b->click();
+        });
+        // Wait for the DOS prompt, then check the page; the window must have opened by itself
+        auto *poll = new QTimer(&w);
+        QObject::connect(poll, &QTimer::timeout, &w, [&w, n = 0]() mutable {
             auto *s = w.findChild<ScreenPanel *>();
-            s->resize(980, 800);
-            s->show();
-            const QString t = s->text(), pic = qEnvironmentVariable("ATXOVP_TEST_SCREEN");
-            if (pic.endsWith(".png")) s->grab().save(pic);
-            const QStringList l = t.split('\n');
-            const bool ok = l.size() == 26 && l[0].endsWith("SIMULATED PC  BIOS v1.00") && l[3] == QString::fromUtf16(u"  \u2551 Memory   \u2551 65536K \u2551") &&
-                            l[12] == "A:\\>dir" && l[20] == "A:\\>_test ok" && l[24].isEmpty();
-            std::printf("%s\nscreen test: %s\n", t.toUtf8().constData(), ok ? "ok" : "FAIL");
+            const QStringList l = s->text().split('\n');
+            const bool ready = l.size() == 26 && l[22] == "A:\\>";
+            if (!ready && ++n < 125) return;
+            const QString pic = qEnvironmentVariable("ATXOVP_TEST_SCREEN");
+            const bool ok = ready && s->isVisible() && s->windowTitle().startsWith("SIMULATED") && l[0].endsWith("SIMULATED PC  BIOS v1.00") &&
+                            l[3] == QString::fromUtf16(u"  \u2551 Memory   \u2551 65536K \u2551") && l[12] == "A:\\>dir" && l[24].isEmpty();
+            if (pic.endsWith(".png")) { s->resize(980, 800); s->grab().save(pic); }
+            std::printf("%s\nscreen test: %s\n", l.join('\n').toUtf8().constData(), ok ? "ok" : "FAIL");
             std::fflush(stdout);
             QApplication::exit(ok ? 0 : 1);
         });
+        poll->start(200);
         return app.exec();
     }
     // Test hook: fast capture window with the simulated card; stops at POST code 0Dh. A .png name saves a picture of it

@@ -75,14 +75,17 @@ private:
     void serialOut(uint64_t t, uint8_t port, const char *text);   // R57 sim console
     void snapshotTick(uint64_t t);
     bool snapStream_ = false, fpgaDone_ = false;
-    uint16_t simThr_[6] = {2200, 2875, 2469, 1350, 1500, 1500};
+    uint16_t simThr_[6] = {2200, 2875, 2469, 1350, 1500, 1500}, simThrKept_[6] = {};
+    bool simKeep_ = false;
     aop_crowbar_cfg_t simCb_{};
     aop_calibration_t simCal_{};
-    void screenTick(uint64_t t);   // R9: a text page that the simulated PC writes
+    void screenTick(uint64_t t);   // R9: the simulated PC's screen, in step with its POST codes
     aop_screen_t simScr_{};
     bool scrSend_ = false;
     uint64_t nextScr_ = 0;
-    int scrLine_ = 0;
+    void sendScreenRegs();
+    bool scrUsed_ = false, scrCursor_ = false;
+    uint64_t scrDos_ = 0;   // when the simulated DOS started
     void radioCmd(const aop_hdr_t *hdr, const uint8_t *payload);   // the ESP32, with no keyboard adapter
     aop_kbd_state_t simKbd_{};
     uint16_t simScan_ = 0xFFFF;

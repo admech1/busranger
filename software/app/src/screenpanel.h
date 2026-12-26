@@ -47,7 +47,7 @@ private:
     Link *link_ = nullptr;
     aop_screen_t scr_{};
     aop_screen_regs_t regs_{};
-    bool haveRegs_ = false;
+    bool haveRegs_ = false, sim_ = false;
     int post_ = -1;
     bool reset_ = false;
     QTimer paint_;

@@ -2,9 +2,9 @@
 
 This is the desktop app and the host Python scripts for the ISA Sentinel card. It is heavily a work in progress. Suggestions are welcome.
 
-The desktop app is version 0.11.0. It is C++17 with Qt 6, and it builds on Windows and Linux. The scripts in `tools` are Python 3.
+The desktop app is version 0.12.0. It is C++17 with Qt 6, and it builds on Windows and Linux. The scripts in `tools` are Python 3.
 
-There is no ready-made Windows program in this folder. You build the app from the source here.
+On Windows, you can download the ready-to-run demo zip from [Releases](https://github.com/admech1/isa-sentinel/releases/latest). You can also build the app from the source here.
 
 ## Try it without the card
 

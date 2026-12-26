@@ -207,6 +207,8 @@ void ScreenPanel::request(uint8_t extra)
 void ScreenPanel::setLink(Link *l)
 {
     link_ = l;
+    sim_ = qobject_cast<SimLink *>(l) != nullptr;
+    setWindowTitle(sim_ ? tr("SIMULATED - screen of the PC under test") : tr("Screen of the PC under test"));
     if (l) {
         aop_scr_clear(&scr_);
         regs_ = {};
@@ -245,13 +247,14 @@ void ScreenPanel::refresh()
     else if (link_ && !haveRegs_) view_->setMessage(tr("No answer from the ISA card about the screen. It needs card firmware 0.1.23 or later."));
     else if (link_ && !(regs_.flags & AOP_SCS_ON)) view_->setMessage(tr("The screen needs FPGA monitor v10 or later running on the ISA card."));
     else if (g.graphics) view_->setMessage(tr("The PC is in a graphics mode. Only text modes can be shown."));
+    else if (!chars && sim_) view_->setMessage(tr("Simulated PC: press Power ON to start it."));
     else if (!chars) view_->setMessage(tr("Nothing written to the screen yet.\n\nThis needs an ISA video card in the PC: a PCI, VLB or on-board one "
                                          "does not use the ISA slot. What was on the screen before the ISA card started is missing until the PC draws it again."));
     else view_->setMessage({});
     view_->setColours(colours);
     info_->setText(chars ? tr("%1 x %2 text, %3").arg(g.cols).arg(g.rows).arg(colours ? tr("colours") : tr("no colours seen")) : QString());
     info_->setToolTip(colours ? QString() : tr("A 16-bit video card gets the colours on the 16-bit part of the slot, which the Rev 2.17 card does not read."));
-    foot_->setText((post_ < 0 ? tr("POST --") : tr("POST %1").arg(post_, 2, 16, QChar('0')).toUpper()) + (reset_ ? tr("   RESET") : QString()) +
+    foot_->setText((sim_ ? tr("SIMULATED PC, not a real capture      ") : QString()) + (post_ < 0 ? tr("POST --") : tr("POST %1").arg(post_, 2, 16, QChar('0')).toUpper()) + (reset_ ? tr("   RESET") : QString()) +
                    tr("      F11: full screen"));
     view_->update();
 }

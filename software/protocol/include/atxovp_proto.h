@@ -392,6 +392,7 @@ typedef struct {
 #define AOP_SSF_EOFF      0x04u   /* E-OFF open: pressed, unplugged or broken lead */
 #define AOP_SSF_CARD_PWR  0x08u   /* ISA card is powered (Cat6 feed or slot): link pins driven */
 #define AOP_SSF_PSU_BAD   0x10u   /* supply unstable at start-up (may need a minimum load); until the next start or Power OFF */
+#define AOP_SSF_THR_BAD   0x20u   /* stored trip points are damaged or out of range: defaults in use (fw 0.5.3) */
 #define AOP_SSF_VALID     0x80u   /* this firmware fills in the flags */
 #define AOP_TEMP_NONE     (-32768) /* temperature not available (NTC missing / no expander) */
 typedef struct {
@@ -468,6 +469,17 @@ typedef struct {
  * OV +12, OV +5, OV +3.3, OC +12, OC +5, OC +3.3 (sense board pin map). The host converts rail volts/amps to pin mV
  * with the divider / INA180 scaling. All zero in a request = read back only. */
 typedef struct { uint16_t comp_mv[6]; } aop_thresholds_t;
+/* Same message with the "keep after a restart" option (fw-sense 0.5.3). An older app sends only the first 12 bytes, which
+ * changes the values and leaves the option alone; older firmware ignores the two extra bytes and answers with 12.
+ * Without the option the firmware starts with its default trip points, as before. */
+enum aop_thr_cmd { AOP_THC_NONE = 0, AOP_THC_KEEP = 1 /* store the trip points, use them at every start */,
+                   AOP_THC_FORGET = 2 /* erase the stored ones: defaults at the next start */ };
+#define AOP_THS_VALID   0x80u   /* this firmware has the option */
+#define AOP_THS_KEEP    0x01u   /* trip points are stored and are used at every start */
+#define AOP_THS_MATCH   0x02u   /* the trip points in use are the stored ones */
+#define AOP_THS_FAILED  0x04u   /* this request's KEEP / FORGET was not done: PC side on, load test running or flash error */
+#define AOP_THS_BAD     0x08u   /* the stored set is damaged or out of range: the defaults were used at the start */
+typedef struct { uint16_t comp_mv[6]; uint8_t cmd; uint8_t state; } aop_thresholds2_t;
 
 /* BEEP_EVENT: one tone burst on the motherboard speaker (FPGA times SPK_A/SPK_B) */
 typedef struct {

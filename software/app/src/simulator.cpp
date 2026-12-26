@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 namespace {
 const int32_t kNominal[AOP_RAIL_COUNT] = {12000, 5000, 3300, -12000, -5000, 5000};
@@ -126,11 +127,7 @@ void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
         if (payload[0] & AOP_SCF_CLEAR) aop_scr_clear(&simScr_);
         if (payload[0] & AOP_SCF_RESEND) aop_scr_all(&simScr_);
         scrSend_ = (payload[0] & AOP_SCF_SEND) && !(payload[1] & 1);
-        aop_screen_regs_t r{};
-        const uint8_t v[25] = {0x5F, 0x4F, 0x50, 0x82, 0x55, 0x81, 0xBF, 0x1F, 0, 0x4F, 13, 14, 0, 0, 6, 0x4A, 0x9C, 0x8E, 0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3, 0xFF};
-        std::memcpy(r.crtc, v, sizeof v);   // VGA mode 3, cursor in line 20
-        r.gc6 = 0x0E; r.known = 0x3FFFFFF; r.flags = AOP_SCS_ON;
-        emitFrame(AOP_NODE_ISA, AOP_SCREEN_REGS, &r, sizeof r);
+        sendScreenRegs();
         break;
     }
     case AOP_PING:
@@ -213,12 +210,17 @@ void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
         trip(-1, 7, 0);
         break;
     case AOP_THRESHOLDS: {   // sim: echo / remember (pin mV)
-        aop_thresholds_t t{};
+        aop_thresholds2_t t{};
         std::memcpy(&t, payload, hdr->len < sizeof t ? hdr->len : sizeof t);
         bool any = false;
         for (uint16_t v : t.comp_mv) any |= v != 0;
         static const uint16_t max[6] = {2200, 2875, 2469, 1350, 2100, 2250};   // like the rev 15 firmware
         if (any) for (int i = 0; i < 6; i++) if (t.comp_mv[i]) simThr_[i] = std::min(t.comp_mv[i], max[i]);
+        const bool busy = state_ != AOP_PS_IDLE && state_ != AOP_PS_TRIPPED && t.cmd != AOP_THC_NONE;   // like the firmware: only with the PC side off
+        if (!busy && t.cmd == AOP_THC_KEEP) { std::memcpy(simThrKept_, simThr_, sizeof simThr_); simKeep_ = true; }
+        if (!busy && t.cmd == AOP_THC_FORGET) simKeep_ = false;
+        t.state = uint8_t(AOP_THS_VALID | (busy ? AOP_THS_FAILED : 0) | (simKeep_ ? AOP_THS_KEEP : 0) |
+                          (simKeep_ && !std::memcmp(simThrKept_, simThr_, sizeof simThr_) ? AOP_THS_MATCH : 0));
         std::memcpy(t.comp_mv, simThr_, sizeof simThr_);
         emitFrame(AOP_NODE_SENSE, AOP_THRESHOLDS, &t, sizeof t, AOP_F_RESPONSE, hdr->seq);
         break;
@@ -491,24 +493,61 @@ void Simulator::snapshotTick(uint64_t t)
     emitFrame(AOP_NODE_ISA, AOP_SLOT_SNAPSHOT, &s, sizeof s);
 }
 
+void Simulator::sendScreenRegs()
+{
+    aop_screen_regs_t r{};
+    const uint8_t v[25] = {0x5F, 0x4F, 0x50, 0x82, 0x55, 0x81, 0xBF, 0x1F, 0, 0x4F, 13, 14, 0, 0, 6, 0xE4, 0x9C, 0x8E, 0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3, 0xFF};
+    std::memcpy(r.crtc, v, sizeof v);   // VGA mode 3, cursor after the last prompt
+    if (!scrCursor_) r.crtc[0x0A] |= 0x20;
+    r.gc6 = 0x0E; r.known = 0x3FFFFFF; r.flags = AOP_SCS_ON;
+    emitFrame(AOP_NODE_ISA, AOP_SCREEN_REGS, &r, sizeof r);
+}
+
+// The simulated PC's screen follows its POST codes: BIOS page, memory count, then DOS. A hang stops it, power off blanks it.
 void Simulator::screenTick(uint64_t t)
 {
-    static const char *const page[] = {   // code page 437
+    static const char *const page[25] = {   // code page 437
         "\x01 SIMULATED PC  BIOS v1.00", "", "  \xC9\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCB\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xBB",
         "  \xBA Memory   \xBA 65536K \xBA", "  \xCC\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCE\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xB9",
         "  \xBA Drive A: \xBA 1.44M  \xBA", "  \xC8\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCA\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xCD\xBC",
-        "", "  \xDB\xDB\xDB\xDB\xB2\xB2\xB1\xB1\xB0\xB0 \xDC\xDF\xDC\xDF \xF6 \xF1 \xE3", "", "Starting MS-DOS...", "", "A:\\>dir"};
+        "", "  \xDB\xDB\xDB\xDB\xB2\xB2\xB1\xB1\xB0\xB0 \xDC\xDF\xDC\xDF \xF6 \xF1 \xE3", "", "Starting MS-DOS...", "", "A:\\>dir", "",
+        " Volume in drive A is SIMULATED", " Directory of A:\\", "", "COMMAND  COM        54,645 05-31-94   6:22a",
+        "DEMO     TXT           512 12-27-26  12:00p", "        2 file(s)         55,157 bytes", "                       1,402,368 bytes free", "",
+        "A:\\>", "", ""};
     if (t < nextScr_) return;
-    nextScr_ = t + 100000;
-    if (scrLine_ < 25) {   // one line every 100 ms, each in its own colour
-        const char *l = scrLine_ < int(sizeof page / sizeof page[0]) ? page[scrLine_] : scrLine_ == 20 ? "A:\\>_test ok" : "";
-        const int n = int(std::strlen(l));
-        for (int c = 0; c < 80; c++) {
-            aop_scr_put(&simScr_, uint32_t(scrLine_ * 80 + c) * 2, uint8_t(c < n ? l[c] : ' '));
-            aop_scr_put(&simScr_, uint32_t(scrLine_ * 80 + c) * 2 + 1, uint8_t(scrLine_ == 0 ? 0x1F : 7 + scrLine_ % 9));
+    nextScr_ = t + 50000;
+    const bool on = state_ == AOP_PS_RUNNING && postIdx_ > 0;
+    if (on) scrUsed_ = true;
+    if (!on || postIdx_ < postSeq_.size()) scrDos_ = 0;
+    else if (!scrDos_) scrDos_ = t;
+    const int pct = on ? int(postIdx_ * 100 / postSeq_.size()) : 0;
+    const auto dos = [&](int ms) { return scrDos_ && t - scrDos_ >= uint64_t(ms) * 1000; };
+    for (int row = 0; row < 25 && scrUsed_; row++) {   // before the first power-on nothing has been written
+        std::string l = page[row];
+        bool show;
+        if (row < 2) show = on && pct >= 5;
+        else if (row < 7) show = pct >= 10;
+        else if (row < 10) show = pct >= 70;
+        else if (row < 12) show = dos(700);
+        else if (row == 12) {
+            show = dos(1700);
+            for (int k = 0; k < 3; k++) if (!dos(2100 + 200 * k)) { l.resize(size_t(4 + k)); break; }   // "dir" is typed
+        } else show = dos(2900 + 80 * (row - 13));
+        if (show && row == 3 && pct < 60) {
+            char m[16];
+            std::snprintf(m, sizeof m, "%5dK", std::max(0, pct - 15) * 65536 / 45 / 64 * 64);
+            l.replace(15, 6, m);
         }
-        scrLine_++;
+        if (show && row == 5 && pct < 65) l.replace(15, 6, "      ");
+        if (!show) l.clear();
+        const uint8_t at = !show ? 0x07 : row == 0 ? 0x1F : row < 7 ? 0x0B : row < 9 ? 0x0E : 0x07;
+        for (int c = 0; c < 80; c++) {
+            aop_scr_put(&simScr_, uint32_t(row * 80 + c) * 2, uint8_t(c < int(l.size()) ? l[size_t(c)] : ' '));
+            aop_scr_put(&simScr_, uint32_t(row * 80 + c) * 2 + 1, at);
+        }
     }
+    const bool cur = dos(2900 + 80 * 9);
+    if (cur != scrCursor_) { scrCursor_ = cur; if (scrSend_) sendScreenRegs(); }
     uint8_t b[AOP_MAX_PAYLOAD];
     size_t n;
     while (scrSend_ && (n = aop_scr_take(&simScr_, 0, b, sizeof b)) != 0) emitFrame(AOP_NODE_ISA, AOP_SCREEN_DATA, b, uint16_t(n));
