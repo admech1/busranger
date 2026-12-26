@@ -2,8 +2,13 @@
 
 **This is an example of mission creep: this started out as a TL431 crowbar board with adjustable trimpots.**
 
-![ISA Debug Card rev 18.3 — 3D view](images/isa-debug-card-rev18.3-3d.png)
-*ISA Debug Card rev 18.3 (EasyEDA 3D view)*
+| ISA Debug Card Rev 1 | ISA Debug Card Rev 2 |
+|---|---|
+| ![ISA Debug Card rev 1](images/isa-debug-card-rev1.jpg) | ![ISA Debug Card rev 2](images/isa-debug-card-rev2.jpg) |
+
+| ISA Debug Card Rev 18.3 (3D view) | ATX Sense Board Rev 1 |
+|---|---|
+| ![ISA Debug Card rev 18.3 — 3D view](images/isa-debug-card-rev18.3-3d.png) | ![ATX Sense board rev 1](images/atx-sense-rev1.jpg) |
 
 Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot, and for testing other ISA cards such as sound, graphics and I/O cards. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules.
 
