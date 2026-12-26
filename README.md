@@ -15,6 +15,7 @@ Open hardware for monitoring, driving and recovering vintage x86 PCs from the IS
 - Raises IRQ3–7, 9–12, 14, 15 and DRQ0–3, 5–7; 🔌 IOCHCK# (NMI), 0WS#, REFRESH#, IOCS16#
 - 🧪 Two-way COM port: an emulated 16550 at 3F8/2F8/3E8/2E8 that the PC reads and writes like a real serial port, bridged to a window or TCP port on the host
 - 🧪 Option ROM serving (8 KB, D0000h by default)
+- 🔌 Planned: ISA network card emulation (such as NE2000), bridging the vintage PC onto the LAN over the card's Gigabit Ethernet or ESP32-C3 Wi-Fi
 - ✅ Presses the PC's reset button for automatic reset-and-check loops; 🔌 power button
 
 **BIOS ROM tools** (plug-in adaptors rev E6: DIP24, DIP28, DIP32, PLCC32; 2716 through 27C080 and 28F/29F/39SF flash)
@@ -52,7 +53,7 @@ Open hardware for monitoring, driving and recovering vintage x86 PCs from the IS
 **Host links**
 - 🧪 Gigabit Ethernet (RTL8211F) and USB 2.0 High-Speed (USB3320C) capture streams
 - ✅ Control USB for the desktop app and firmware updates
-- ✅ ESP32-C3 Wi-Fi and BLE
+- ✅ ESP32-C3 Wi-Fi and BLE (🔌 planned: full card control over local Wi-Fi or Gigabit Ethernet LAN, so USB isn't required)
 
 **ATX Sense board rev 15.4** (🧪 firmware tested in simulation)
 - Sits between the PSU (20-pin ATX or AT P8/P9) and the motherboard, on an STM32G474
