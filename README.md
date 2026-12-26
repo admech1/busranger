@@ -1,5 +1,10 @@
 # ISA Sentinel
 
+**This is an example of mission creep: this started out as a TL431 crowbar board with adjustable trimpots.**
+
+![ISA Debug Card rev 18.3 — 2D view](images/isa-debug-card-rev18.3-2d.png)
+*ISA Debug Card rev 18.3 (EasyEDA 2D view)*
+
 Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot, and for testing other ISA cards such as sound, graphics and I/O cards. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules.
 
 The ISA Debug Card and the ATX Sense board each work on their own: use the card alone in an ISA PC (8-bit functions only in an 8-bit slot), or the sense board alone with a 20-pin ATX or AT P8/P9 supply (AT motherboards need an adaptor cable), or link them over Cat6 to share power data, time sync and control.
