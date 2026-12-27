@@ -6,9 +6,9 @@
 |---|---|
 | ![ISA Debug Card rev 1](images/isa-debug-card-rev1.jpg) | ![ISA Debug Card rev 2](images/isa-debug-card-rev2.jpg) |
 
-| ISA Debug Card Rev 2 (rear) | ISA Debug Card Rev 18.3 (3D view) |
-|---|---|
-| ![ISA Debug Card rev 2 rear](images/isa-debug-card-rev2-rear.jpg) | ![ISA Debug Card rev 18.3 — 3D view](images/isa-debug-card-rev18.3-3d.png) |
+| ISA Debug Card Rev 2 (rear) | ISA Debug Card Rev 6.3 (USB SuperSpeed variant, 3D view) | ISA Debug Card Rev 18.3 (3D view) |
+|---|---|---|
+| ![ISA Debug Card rev 2 rear](images/isa-debug-card-rev2-rear.jpg) | ![ISA Debug Card rev 6.3 — USB SuperSpeed variant, 3D view](images/isa-debug-card-rev6.3-usb-superspeed-3d.png) | ![ISA Debug Card rev 18.3 — 3D view](images/isa-debug-card-rev18.3-3d.png) |
 
 | ATX Sense Board Rev 1 | ATX Sense Board Rev 1 (rear) | ATX Sense Board Rev 15.4 (3D view) |
 |---|---|---|
@@ -115,3 +115,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 - ✅ XT (set 1) and AT/PS/2 (set 2) scan codes over the wireless link, tested with a stand-in ESP32-C3; 🔌 typing into the test PC from the host, or from a USB or BLE keyboard, so one keyboard can serve both the host and the PC under test. No mouse port on the module itself
 - 📋 Planned: host app capture window (with a release hotkey) that pipes the host keyboard through the keyboard module and the host mouse over USB as a Microsoft serial mouse into the card's emulated 16550 COM port, so one keyboard and mouse can drive both the host and the PC under test
 - 📋 Planned: German (QWERTZ) keyboard layout and German UI language in the host app (for Necroware and CPU Galaxy)
+
+## Related project
+
+- [SID tester](https://github.com/admech1/sid-tester) — Commodore 64 SID sound chip (6581 and 8580) tester hardware design and Windows chip comparison app (SID-chip-compare.exe in [Releases](https://github.com/admech1/sid-tester/releases/latest))
