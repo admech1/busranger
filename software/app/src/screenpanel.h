@@ -35,7 +35,7 @@ public:
     explicit ScreenPanel(QWidget *parent = nullptr);
     void setLink(Link *l);
     void onFrame(const Frame &f);
-    void onPost(int code);
+    void onPost(int code, const QString &meaning);
     void onReset(bool asserted);
     QString text() const { return view_->text(); }
 protected:
@@ -49,6 +49,7 @@ private:
     aop_screen_regs_t regs_{};
     bool haveRegs_ = false, sim_ = false;
     int post_ = -1;
+    QString postText_;
     bool reset_ = false;
     QTimer paint_;
     ScreenView *view_;

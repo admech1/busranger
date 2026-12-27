@@ -158,7 +158,9 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent, Qt::Window)
     view_->setScreen(&scr_, &regs_);
     v->addWidget(view_, 1);
     foot_ = new QLabel;
-    foot_->setObjectName("muted");
+    foot_->setToolTip(tr("F11: full screen"));
+    foot_->setStyleSheet("font-size:15px");
+    foot_->setTextFormat(Qt::RichText);
     v->addWidget(foot_);
     if (top_->isChecked()) setWindowFlag(Qt::WindowStaysOnTopHint, true);
     connect(win_, &QComboBox::currentIndexChanged, this, [this](int i) {
@@ -214,6 +216,7 @@ void ScreenPanel::setLink(Link *l)
         regs_ = {};
         haveRegs_ = false;
         post_ = -1;
+        postText_.clear();
         reset_ = false;
         request(AOP_SCF_RESEND);
     }
@@ -233,7 +236,7 @@ void ScreenPanel::onFrame(const Frame &f)
     if (!paint_.isActive()) paint_.start();
 }
 
-void ScreenPanel::onPost(int code) { post_ = code; if (!paint_.isActive()) paint_.start(); }
+void ScreenPanel::onPost(int code, const QString &meaning) { post_ = code; postText_ = meaning; if (!paint_.isActive()) paint_.start(); }
 void ScreenPanel::onReset(bool asserted) { reset_ = asserted; if (!paint_.isActive()) paint_.start(); }
 
 void ScreenPanel::refresh()
@@ -254,7 +257,7 @@ void ScreenPanel::refresh()
     view_->setColours(colours);
     info_->setText(chars ? tr("%1 x %2 text, %3").arg(g.cols).arg(g.rows).arg(colours ? tr("colours") : tr("no colours seen")) : QString());
     info_->setToolTip(colours ? QString() : tr("A 16-bit video card gets the colours on the 16-bit part of the slot, which the Rev 2.17 card does not read."));
-    foot_->setText((sim_ ? tr("SIMULATED PC, not a real capture      ") : QString()) + (post_ < 0 ? tr("POST --") : tr("POST %1").arg(post_, 2, 16, QChar('0')).toUpper()) + (reset_ ? tr("   RESET") : QString()) +
-                   tr("      F11: full screen"));
+    foot_->setText(QString("<b style='color:#FFC94D'>%1</b>&nbsp; %2").arg(post_ < 0 ? tr("POST --") : tr("POST %1").arg(post_, 2, 16, QChar('0')).toUpper(), postText_.toHtmlEscaped()) +
+                   (reset_ ? tr(" &nbsp; RESET") : QString()) + (sim_ ? tr(" &nbsp;&nbsp; <span style='color:#8A9099'>SIMULATED PC, not a real capture</span>") : QString()));
     view_->update();
 }

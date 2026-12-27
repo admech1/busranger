@@ -2,7 +2,7 @@
 
 This is the desktop app and the host Python scripts for the ISA Sentinel card. It is heavily a work in progress. Suggestions are welcome.
 
-The desktop app is version 0.12.0. It is C++17 with Qt 6, and it builds on Windows and Linux. The scripts in `tools` are Python 3.
+The desktop app is version 0.12.1. It is C++17 with Qt 6, and it builds on Windows and Linux. The scripts in `tools` are Python 3.
 
 On Windows, you can download the ready-to-run demo zip from [Releases](https://github.com/admech1/isa-sentinel/releases/latest). You can also build the app from the source here.
 
@@ -20,7 +20,7 @@ For the fast capture demo, open **Fast capture** and pick **Simulated card**.
 
 The demo does not include the ET4000 graphics viewer, or the things `card.py` does with a real card (the two-way COM port, floppy images and ROM serving).
 
-POST code meanings are not included. The POST code tables were left out because they were compiled from other people's manuals. Without them, codes show as having no decode table. You can load your own CSV in the code library.
+POST code meanings are included. `app/post-codes-public` holds tables for Award, AMI and Phoenix POST codes, and beep codes including IBM, with the meanings written for this project (see its `SOURCES.txt`). The app shows each code's meaning and the BIOS it detected from the order of the codes. You can also load your own CSV in the code library.
 
 ## Build the desktop app
 

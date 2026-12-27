@@ -92,6 +92,9 @@ private:
     class SerialPanel *serial_ = nullptr;      // R57
     class SnoopPanel *snoop_ = nullptr;        // monitor v8: CMOS / LPT / KBC / POST ports / ROM snoop
     class CapturePanel *capture_ = nullptr;    // rev 15: USB 2.0 / Ethernet stream
+    void simPostTable(bool on);   // the simulated BIOS has its own code meanings
+    QMap<int, QString> savedDecode_;
+    QString savedDecodeName_, savedLibBase_;
     bool simScreenShown_ = false;
     class ScreenPanel *screen_ = nullptr;      // R9: live text screen (monitor v10)
     class PostLibraryDialog *postLib_ = nullptr;

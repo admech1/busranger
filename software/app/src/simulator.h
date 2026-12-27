@@ -1,6 +1,7 @@
 // Simulated rig: an ISA card + sense board pair that speaks the real wire protocol.
 // Lets the app be built and tested before any firmware exists.
 #pragma once
+#include <QMap>
 #include <QObject>
 #include <QElapsedTimer>
 #include <QTimer>
@@ -14,6 +15,8 @@
 class Simulator : public QObject {
     Q_OBJECT
 public:
+    static QMap<int, QString> postMeanings();   // for the simulated POST codes
+    static QVector<uint8_t> postCodes();         // in boot order: how the app recognises the simulated BIOS
     explicit Simulator(QObject *parent = nullptr);
     void start();
     void stop();

@@ -1,0 +1,23 @@
+POST and beep code tables: where they come from
+================================================
+
+POST-Codes-Award-AMI-Phoenix-IBM.csv lists code numbers with a short meaning
+written for this project in our own words. It covers Award, AMI and Phoenix
+POST codes, and Award, AMI, Phoenix and IBM beep codes.
+
+The code numbers were compared across the guides that come with common POST
+cards:
+  - Kingwin CMBA-4 / PC Analyzer guide
+  - QiGuan POST card manual
+  - KQCPET6 V6 POST card manual
+  - SINTech ST8677 POST card guide
+No manual pages, pictures, procedures or troubleshooting text are included.
+
+BIOS makers reused and changed codes between versions, and the guides do not
+always agree, so treat a meaning as a pointer, not proof. "(older BIOS)" marks
+meanings that belong to earlier versions of that maker's BIOS.
+
+UEFI-era codes are not included: boards with ISA slots don't use them.
+
+Award, AMI, Phoenix and IBM are names of their owners, used here only to say
+which BIOS a table is for.

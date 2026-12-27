@@ -27,13 +27,13 @@ None of these revisions has been built yet. Features are marked:
 | 🔌 | Wired on the board, no software yet |
 | 📋 | Planned idea, nothing written yet |
 
-Host software, desktop app 0.12.0 and the Python scripts, is in [software/](software/). It is a work in progress. A ready-to-run Windows demo is in [Releases](https://github.com/admech1/isa-sentinel/releases/latest). See [software/README.md](software/README.md) for how to build it.
+Host software, desktop app 0.12.1 and the Python scripts, is in [software/](software/). It is a work in progress. A ready-to-run Windows demo is in [Releases](https://github.com/admech1/isa-sentinel/releases/latest). See [software/README.md](software/README.md) for how to build it.
 
 ## Try the desktop app without hardware
 
-Download `ISA-Sentinel-demo-0.12.0-windows-x64.zip` from [Releases](https://github.com/admech1/isa-sentinel/releases/latest), unzip it and start `atxovp.exe`. Leave Source on "Simulated rig", press Connect, then Power ON.
+Download `ISA-Sentinel-demo-0.12.1-windows-x64.zip` from [Releases](https://github.com/admech1/isa-sentinel/releases/latest), unzip it and start `atxovp.exe`. Leave Source on "Simulated rig", press Connect, then Power ON.
 
-You will see simulated supply rails, POST codes and the text screen of a simulated PC as it boots into DOS. Use the Simulator menu to inject faults. All values and the PC screen are made up. This demo has not been used with a real rev 18.3 card, because none has been built yet.
+You will see simulated supply rails, POST codes with their meanings, the detected BIOS and the text screen of a simulated PC as it boots into DOS. Use the Simulator menu to inject faults. All values and the PC screen are made up. This demo has not been used with a real rev 18.3 card, because none has been built yet.
 
 Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to confirm the first start. To build it yourself, on Windows or Linux, see [software/app/README.md](software/app/README.md).
 
@@ -114,3 +114,4 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 - ESP32-S3 module in the PC's keyboard port; 🔌 passthrough for the real keyboard
 - ✅ XT (set 1) and AT/PS/2 (set 2) scan codes over the wireless link, tested with a stand-in ESP32-C3; 🔌 typing into the test PC from the host, or from a USB or BLE keyboard, so one keyboard can serve both the host and the PC under test. No mouse port on the module itself
 - 📋 Planned: host app capture window (with a release hotkey) that pipes the host keyboard through the keyboard module and the host mouse over USB as a Microsoft serial mouse into the card's emulated 16550 COM port, so one keyboard and mouse can drive both the host and the PC under test
+- 📋 Planned: German (QWERTZ) keyboard layout and German UI language in the host app (for Necroware and CPU Galaxy)

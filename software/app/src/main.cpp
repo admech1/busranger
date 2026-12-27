@@ -2,14 +2,19 @@
 #include <QIcon>
 #include <QPalette>
 #include <QStyleFactory>
+#include <QScreen>
 #include <QTimer>
 #include <QSettings>
 #include <QTabWidget>
 #include <QPushButton>
 #include <QCheckBox>
+#include <QDir>
 #include <QThread>
 #include <QComboBox>
+#include <QLabel>
 #include <QLineEdit>
+#include <QSplitter>
+#include <QTableWidget>
 #include <QTranslator>
 #include "mainwindow.h"
 #include "postlib.h"
@@ -201,6 +206,8 @@ int main(int argc, char **argv)
     // Test hook: the simulated PC's screen must arrive in the Screen window (prints it, exit code 1 if not)
     if (qEnvironmentVariableIsSet("ATXOVP_TEST_SCREEN")) {
         QTimer::singleShot(300, &w, [&w] {
+            w.findChild<QSplitter *>("mainSplit")->setSizes({0, 1200, 320});   // a saved layout with the POST boxes closed
+            w.findChild<QSplitter *>("postSplit")->setSizes({0, 800});
             for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Connect") b->click();
         });
         QTimer::singleShot(800, &w, [&w] {
@@ -214,7 +221,40 @@ int main(int argc, char **argv)
             const bool ready = l.size() == 26 && l[22] == "A:\\>";
             if (!ready && ++n < 125) return;
             const QString pic = qEnvironmentVariable("ATXOVP_TEST_SCREEN");
-            const bool ok = ready && s->isVisible() && s->windowTitle().startsWith("SIMULATED") && l[0].endsWith("SIMULATED PC  BIOS v1.00") &&
+            // POST codes: all of them in the log, each with a meaning, the big one in full view, and the last one under the screen
+            auto *log = w.findChild<QTableWidget *>("postLog");
+            auto *big = w.findChild<QLabel *>("postBig"), *desc = w.findChild<QLabel *>("postDesc");
+            int codes = 0, bare = 0;
+            for (int r = 0; r < log->rowCount(); r++) {
+                if (!log->item(r, 2) || log->item(r, 2)->text().size() != 2) continue;   // a beep line
+                codes++;
+                bare += !log->item(r, 3) || log->item(r, 3)->text().isEmpty();
+            }
+            bool under = false;
+            for (auto *l : s->findChildren<QLabel *>()) under |= l->text().contains(desc->text().toHtmlEscaped());
+            bool bios = false;
+            for (auto *l : w.findChildren<QLabel *>()) if (l->property("role") == "biosGuess") bios = l->text().contains("BIOS detected: SIMULATED BIOS v1.00") && l->text().contains("100 %");
+            const bool post = bios && codes == 41 && !bare && big->text() == "00" && desc->text() == "POST finished, starting DOS" && under &&
+                              big->visibleRegion().boundingRect().height() >= 95 && big->visibleRegion().boundingRect().width() >= 150;
+            const QRect room = w.screen()->availableGeometry();
+            const bool fits = room.contains(w.frameGeometry());
+            std::printf("window %d x %d (at least %d x %d) on %d x %d, scale %.2f: %s\n", w.width(), w.height(), w.minimumSizeHint().width(), w.minimumSizeHint().height(),
+                        room.width(), room.height(), w.devicePixelRatioF(), fits ? "fits" : "TOO BIG");
+            std::printf("POST codes: %d, without meaning %d, big code %s in %d x %d, log %d wide, BIOS detected %d: %s\n", codes, bare, qPrintable(big->text()),
+                        big->visibleRegion().boundingRect().width(), big->visibleRegion().boundingRect().height(), log->width(), bios, post ? "ok" : "FAIL");
+            // Tables for real BIOSes beside the program, if this copy has them: makers, codes, beeps
+            bool tables = true;
+            const QString lib = QCoreApplication::applicationDirPath() + "/post-codes";
+            if (QDir(lib).exists()) {
+                QStringList got;
+                for (const PostRef &r : PostLibrary::scan(lib)) {
+                    got << QString("%1 %2+%3").arg(r.vendor).arg(r.codes.size()).arg(r.beepCodes.size());
+                    for (const auto &m : r.codes) tables &= !m.first.isEmpty();
+                }
+                for (const char *v : {"Award", "AMI", "Phoenix", "IBM"}) tables &= !got.filter(QString(v) + " ").isEmpty();
+                std::printf("code tables (codes+beeps): %s: %s\n", qPrintable(got.join(", ")), tables ? "ok" : "FAIL");
+            }
+            const bool ok = ready && post && tables && s->isVisible() && s->windowTitle().startsWith("SIMULATED") && l[0].endsWith("SIMULATED PC  BIOS v1.00") &&
                             l[3] == QString::fromUtf16(u"  \u2551 Memory   \u2551 65536K \u2551") && l[12] == "A:\\>dir" && l[24].isEmpty();
             if (pic.endsWith(".png")) { s->resize(980, 800); s->grab().save(pic); }
             std::printf("%s\nscreen test: %s\n", l.join('\n').toUtf8().constData(), ok ? "ok" : "FAIL");

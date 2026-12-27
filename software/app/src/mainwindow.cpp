@@ -180,7 +180,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     // ---- three columns
     auto *split = new QSplitter;
     split->addWidget(buildPostPanel());
-    split->addWidget(buildCentre());
+    // The middle scrolls on a small screen, so that the POST boxes and the power buttons beside it stay in view
+    auto *mid = new QScrollArea;
+    mid->setObjectName("midScroll");
+    mid->setFrameShape(QFrame::NoFrame);
+    mid->setWidgetResizable(true);
+    mid->setMinimumWidth(420);
+    mid->setWidget(buildCentre());
+    split->addWidget(mid);
     auto *power = buildPowerPanel();
     power->setFixedWidth(320);                       // the Power panel is the one box that is NOT resizable
     split->addWidget(power);
@@ -190,7 +197,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     split->setStretchFactor(2, 0);
     split->setCollapsible(1, false);
     split->setCollapsible(2, false);
-    split->setSizes({400, 900, 320});
+    split->setSizes({320, 1100, 320});
     setCentralWidget(split);
     {   // restore box sizes
         QSettings st;
@@ -253,7 +260,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     updateArm();
     loadLimits();
     statusBar()->showMessage(tr("Not connected. Pick 'Simulated rig' to try the app without hardware.   Esc = E-STOP"));
-    resize(1600, 940);
+    const QSize room = screen()->availableGeometry().size() - QSize(16, 48);   // window frame
+    resize(QSize(1780, 960).boundedTo(room));
 }
 
 MainWindow::~MainWindow()
@@ -275,6 +283,7 @@ QWidget *MainWindow::buildPostPanel()
     auto *c = card(tr("POST code"), in);
     postBig_ = new QLabel("--");
     postBig_->setObjectName("postBig");
+    postBig_->setMinimumHeight(100);   // else the digits are cut off when the texts below need more lines
     postBig_->setAlignment(Qt::AlignCenter);
     postDesc_ = new QLabel(tr("no decode table loaded"));
     postDesc_->setAlignment(Qt::AlignCenter);
@@ -288,7 +297,8 @@ QWidget *MainWindow::buildPostPanel()
     row->addWidget(postSince_);
     in->addWidget(postBig_);
     in->addWidget(postDesc_);
-    biosGuess_ = new QLabel(" ");   // R7 method 1: learned POST-sequence fingerprint
+    biosGuess_ = new QLabel(" ");
+    biosGuess_->setProperty("role", "biosGuess");   // R7 method 1: learned POST-sequence fingerprint
     biosGuess_->setAlignment(Qt::AlignCenter);
     biosGuess_->setObjectName("muted");
     biosGuess_->setWordWrap(true);
@@ -814,13 +824,44 @@ void MainWindow::connectSource()
     screen_->setLink(l);
     radio_->setLink(l);
     if (prot_) prot_->setLink(l);
+    if (qobject_cast<SimLink *>(l)) simPostTable(true);
     connectBtn_->setText(tr("Disconnect"));
     source_->setEnabled(false);
+}
+
+void MainWindow::simPostTable(bool on)
+{
+    const QString name = tr("Simulated BIOS");
+    if (!on) {
+        biosGuess_->setText(" ");
+        if (decodeName_ != name) return;   // another table was picked meanwhile: keep it
+        decode_ = savedDecode_; decodeName_ = savedDecodeName_; postLibBase_ = savedLibBase_;
+        return;
+    }
+    savedDecode_ = decode_; savedDecodeName_ = decodeName_; savedLibBase_ = postLibBase_;
+    decode_ = Simulator::postMeanings();
+    decodeName_ = name;
+    postLibBase_.clear();
+    postDesc_->setText(tr("press Power ON"));
+    biosGuess_->setText(tr("BIOS: detected from the POST codes after Power ON"));
+    // A saved layout can have the POST boxes closed or very narrow: open them, the demo is about them too
+    if (auto *m = findChild<QSplitter *>("mainSplit"); m && m->sizes().value(0) < 300) {
+        QList<int> s = m->sizes();
+        const int all = s[0] + s[1];
+        s[0] = std::max(300, std::min(320, all - findChild<QScrollArea *>("midScroll")->widget()->minimumSizeHint().width()));
+        s[1] = all - s[0];
+        m->setSizes(s);
+    }
+    if (auto *p = findChild<QSplitter *>("postSplit"); p && p->sizes().value(0) < 330) {
+        const int all = p->sizes().value(0) + p->sizes().value(1);
+        p->setSizes({330, std::max(200, all - 330)});
+    }
 }
 
 void MainWindow::disconnectSource()
 {
     if (!link_) return;
+    if (qobject_cast<SimLink *>(link_)) simPostTable(false);
     link_->close();
     link_->deleteLater();
     link_ = nullptr;
@@ -1110,7 +1151,7 @@ void MainWindow::onFrame(const Frame &f)
     if (prot_) prot_->onFrame(f);
     if (ripple_) ripple_->onFrame(f);
     switch (f.hdr.type) {
-    case AOP_POST_CODE: { aop_post_code_t p; if (take(f, p)) { onPostCode(p, toSense(src, p.ts_us)); screen_->onPost(p.value); } break; }
+    case AOP_POST_CODE: { aop_post_code_t p; if (take(f, p)) { onPostCode(p, toSense(src, p.ts_us)); screen_->onPost(p.value, decode_.value(p.value)); } break; }
     case AOP_RAIL_SAMPLES: {
         aop_rail_samples_t s;
         if (!take(f, s)) break;
@@ -1508,10 +1549,11 @@ void MainWindow::onPowerState(const aop_power_state_t &s)
         // Demo: open the simulated PC's screen once by itself, over the graphs, so that the power buttons stay free
         simScreenShown_ = true;
         if (!screen_->isVisible()) {
-            const QWidget *over = events_->parentWidget() ? events_->parentWidget()->parentWidget() : this;
+            const QWidget *over = findChild<QScrollArea *>("midScroll");
+            const QSize size(std::min(640, over->width() - 24), std::min(540, over->height() - 60));
             screen_->setAttribute(Qt::WA_ShowWithoutActivating);
-            screen_->resize(640, 540);
-            screen_->move(over->mapToGlobal(QPoint(40, 40)));
+            screen_->resize(size);
+            screen_->move(over->mapToGlobal(QPoint(8, over->height() - size.height() - 40)));   // 40: title bar
             screen_->show();
             screen_->setAttribute(Qt::WA_ShowWithoutActivating, false);
         }
@@ -1739,12 +1781,22 @@ void MainWindow::setGuessText(const QString &t)
 {
     if (romVendor_.isEmpty()) { biosGuess_->setText(t); return; }
     const QString rom = tr("BIOS: %1 %2 (ROM)%3").arg(romVendor_, romDate_)
-                            .arg(tableMatchesRomVendor() ? QString() : tr(" - wrong table loaded"));
+                            .arg(tableMatchesRomVendor() ? QString() : decodeName_.isEmpty() ? tr(" - no code table loaded") : tr(" - wrong table loaded"));
     biosGuess_->setText(t.trimmed().isEmpty() ? rom : rom + "<br>" + t);
 }
 
 void MainWindow::guessBios()
 {
+    if (qobject_cast<SimLink *>(link_)) {   // the same comparison as for a real BIOS, against the simulated one's own sequence
+        QVector<int> ref;
+        for (uint8_t c : Simulator::postCodes()) ref << c;
+        const QVector<int> run = lastRunCodes(runs_);
+        ref.resize(std::min(ref.size(), run.size()));      // so far
+        const int pc = run.size() < 6 ? 0 : int(lcsRatio(run, ref) * 100);
+        biosGuess_->setText(pc >= 75 ? tr("<b style='color:#7BD88F'>BIOS detected: SIMULATED BIOS v1.00</b><br>from the order of its POST codes, %1 % match").arg(pc)
+                                     : tr("BIOS: detecting from the POST codes..."));
+        return;
+    }
     // The ROM text confirms the maker: store the POST fingerprint for the loaded table once, no manual pick needed.
     if (!romLearned_ && tableMatchesRomVendor() && lastRunCodes(runs_).size() >= 16) { learnFingerprint(postLibBase_); romLearned_ = true; }
     if (!romVendor_.isEmpty() && lastRunCodes(runs_).size() < 6) {

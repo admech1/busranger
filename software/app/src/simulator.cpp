@@ -18,10 +18,63 @@ Simulator::Simulator(QObject *parent) : QObject(parent)
     aop_rx_init(&rx_, &Simulator::onFrame, this);
     timer_.setInterval(5);
     connect(&timer_, &QTimer::timeout, this, &Simulator::tick);
+    postSeq_ = postCodes();
+}
+
+QVector<uint8_t> Simulator::postCodes()
+{
     // Simulated POST sequence (generic, not any real BIOS)
-    postSeq_ = {0x01, 0x02, 0x03, 0x05, 0x07, 0x08, 0x0A, 0x0C, 0x0E, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C,
-                0x20, 0x22, 0x24, 0x26, 0x28, 0x2A, 0x2C, 0x2E, 0x30, 0x32, 0x34, 0x36, 0x38, 0x3A, 0x3C, 0x3E,
-                0x40, 0x42, 0x45, 0x4E, 0x52, 0x55, 0x60, 0x63, 0x00};
+    return {0x01, 0x02, 0x03, 0x05, 0x07, 0x08, 0x0A, 0x0C, 0x0E, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x1C,
+            0x20, 0x22, 0x24, 0x26, 0x28, 0x2A, 0x2C, 0x2E, 0x30, 0x32, 0x34, 0x36, 0x38, 0x3A, 0x3C, 0x3E,
+            0x40, 0x42, 0x45, 0x4E, 0x52, 0x55, 0x60, 0x63, 0x00};
+}
+
+// Written for the simulated BIOS only: not taken from any real BIOS or card manual
+QMap<int, QString> Simulator::postMeanings()
+{
+    return {
+        {0x01, tr("CPU has left reset")},
+        {0x02, tr("CPU registers and flags checked")},
+        {0x03, tr("BIOS ROM checksum is right")},
+        {0x05, tr("CMOS memory can be read and written")},
+        {0x07, tr("Chipset set to safe defaults")},
+        {0x08, tr("Timer 0 is counting")},
+        {0x0A, tr("Memory refresh is running")},
+        {0x0C, tr("Keyboard controller answers")},
+        {0x0E, tr("Keyboard controller passed its own test")},
+        {0x10, tr("First 64 KB of RAM found")},
+        {0x12, tr("First 64 KB of RAM checked")},
+        {0x14, tr("Stack placed in RAM")},
+        {0x16, tr("Interrupt vectors filled in")},
+        {0x18, tr("First interrupt controller set up")},
+        {0x1A, tr("Second interrupt controller set up")},
+        {0x1C, tr("DMA controllers set up")},
+        {0x20, tr("Real-time clock is ticking")},
+        {0x22, tr("CMOS checksum is right")},
+        {0x24, tr("Speaker checked")},
+        {0x26, tr("Looking for the video card")},
+        {0x28, tr("Video BIOS found and started")},
+        {0x2A, tr("Text mode on, start page shown")},
+        {0x2C, tr("Counting memory below 1 MB")},
+        {0x2E, tr("Counting memory above 1 MB")},
+        {0x30, tr("Memory patterns checked")},
+        {0x32, tr("Memory size stored")},
+        {0x34, tr("Address line A20 works")},
+        {0x36, tr("Cache switched on")},
+        {0x38, tr("Keyboard reset sent")},
+        {0x3A, tr("Keyboard answers")},
+        {0x3C, tr("Keyboard lights set")},
+        {0x3E, tr("Setup key not pressed")},
+        {0x40, tr("Serial ports found")},
+        {0x42, tr("Printer ports found")},
+        {0x45, tr("Maths coprocessor found")},
+        {0x4E, tr("Floppy controller answers")},
+        {0x52, tr("Drive A found")},
+        {0x55, tr("Looking for option ROMs")},
+        {0x60, tr("Option ROMs done")},
+        {0x63, tr("Settings table shown")},
+        {0x00, tr("POST finished, starting DOS")},
+    };
 }
 
 void Simulator::start()

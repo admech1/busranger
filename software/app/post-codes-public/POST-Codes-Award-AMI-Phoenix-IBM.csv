@@ -1,0 +1,635 @@
+Section,Code,Meaning
+Award BIOS POST codes,Code,Meaning
+Award BIOS POST codes,01,CPU test 1: status flags
+Award BIOS POST codes,02,CPU test 2: registers
+Award BIOS POST codes,03,"Chips put in a known state, NMI and video off"
+Award BIOS POST codes,04,Memory refresh signal check
+Award BIOS POST codes,05,Keyboard controller self-test
+Award BIOS POST codes,07,CMOS and its battery check
+Award BIOS POST codes,08,First 64K of memory set up and tested
+Award BIOS POST codes,09,Cache and Cyrix CPU setup
+Award BIOS POST codes,0A,Interrupt vectors filled in
+Award BIOS POST codes,0B,"CMOS checksum check, defaults if bad"
+Award BIOS POST codes,0C,"Keyboard type found, BIOS data area set up"
+Award BIOS POST codes,0D,"CPU speed measured, video card started"
+Award BIOS POST codes,0E,"Video memory test, sign-on message"
+Award BIOS POST codes,0F,"DMA controller 1 test, BIOS checksum"
+Award BIOS POST codes,10,DMA controller 2 test
+Award BIOS POST codes,11,DMA page register test
+Award BIOS POST codes,14,Timer counter 2 test
+Award BIOS POST codes,15,Interrupt controller 1 mask test
+Award BIOS POST codes,16,Interrupt controller 2 mask test
+Award BIOS POST codes,17,Check for stuck interrupt lines
+Award BIOS POST codes,18,Interrupt controller works test
+Award BIOS POST codes,19,Check for a stuck NMI
+Award BIOS POST codes,1A,CPU clock shown
+Award BIOS POST codes,1F,EISA settings checksum check
+Award BIOS POST codes,20,EISA slot 0 (motherboard) setup
+Award BIOS POST codes,21,EISA slot 1 setup
+Award BIOS POST codes,22,EISA slot 2 setup
+Award BIOS POST codes,23,EISA slot 3 setup
+Award BIOS POST codes,24,EISA slot 4 setup
+Award BIOS POST codes,25,EISA slot 5 setup
+Award BIOS POST codes,26,EISA slot 6 setup
+Award BIOS POST codes,27,EISA slot 7 setup
+Award BIOS POST codes,28,EISA slot 8 setup
+Award BIOS POST codes,29,EISA slot 9 setup
+Award BIOS POST codes,2A,EISA slot 10 setup
+Award BIOS POST codes,2B,EISA slot 11 setup
+Award BIOS POST codes,2C,EISA slot 12 setup
+Award BIOS POST codes,2D,EISA slot 13 setup
+Award BIOS POST codes,2E,EISA slot 14 setup
+Award BIOS POST codes,2F,EISA slot 15 setup
+Award BIOS POST codes,30,Base and extended memory sized
+Award BIOS POST codes,31,Base and extended memory tested
+Award BIOS POST codes,32,"EISA memory test, or Plug and Play message"
+Award BIOS POST codes,3C,Setup key now accepted
+Award BIOS POST codes,3D,PS/2 mouse detected and started
+Award BIOS POST codes,3E,"Floppy controller setup, or L2 cache on"
+Award BIOS POST codes,40,Boot sector virus protection message
+Award BIOS POST codes,41,Floppy controller and drives setup
+Award BIOS POST codes,42,Hard disk controller and drives setup
+Award BIOS POST codes,43,Serial and parallel ports setup
+Award BIOS POST codes,45,Math coprocessor setup
+Award BIOS POST codes,4E,"Errors shown, setup offered"
+Award BIOS POST codes,4F,Password asked if one is set
+Award BIOS POST codes,50,Settings written back to CMOS
+Award BIOS POST codes,51,"Parity check, NMI and cache turned on"
+Award BIOS POST codes,52,Option ROMs on add-in cards started
+Award BIOS POST codes,53,Clock and time values set
+Award BIOS POST codes,55,PCI video card check
+Award BIOS POST codes,60,Boot sector virus protection set
+Award BIOS POST codes,61,L2 cache and boot speed set
+Award BIOS POST codes,62,Num Lock and key repeat set
+Award BIOS POST codes,63,"Plug and Play record updated, about to boot"
+Award BIOS POST codes,B0,Unexpected interrupt in protected mode
+Award BIOS POST codes,B1,Unexpected NMI (often memory parity)
+Award BIOS POST codes,BE,Chipset loaded with default values
+Award BIOS POST codes,BF,Chipset loaded with setup values
+Award BIOS POST codes,C0,"Cache off, basic chips started"
+Award BIOS POST codes,C1,Memory looked for and sized. Stuck here: no usable RAM
+Award BIOS POST codes,C3,"First 256K of memory test, BIOS unpacked to RAM"
+Award BIOS POST codes,C4,Video switch or CMOS conflict
+Award BIOS POST codes,C5,BIOS copied to RAM early for a fast boot
+Award BIOS POST codes,C6,External cache detected and sized
+Award BIOS POST codes,C7,BIOS copied to RAM after the memory test
+Award BIOS POST codes,C8,CMOS shutdown delay
+Award BIOS POST codes,CA,Cache setup (Micronics boards)
+Award BIOS POST codes,CC,NMI handler shut down
+Award BIOS POST codes,CF,CMOS test (version 6.0)
+Award BIOS POST codes,E1,Setup page 1
+Award BIOS POST codes,E2,Setup page 2
+Award BIOS POST codes,E3,Setup page 3
+Award BIOS POST codes,E4,Setup page 4
+Award BIOS POST codes,E5,Setup page 5
+Award BIOS POST codes,E6,Setup page 6
+Award BIOS POST codes,E7,Setup page 7
+Award BIOS POST codes,E8,Setup page 8
+Award BIOS POST codes,E9,Setup page 9
+Award BIOS POST codes,EA,Setup page 10
+Award BIOS POST codes,EB,Setup page 11
+Award BIOS POST codes,EC,Setup page 12
+Award BIOS POST codes,ED,Setup page 13
+Award BIOS POST codes,EE,Setup page 14
+Award BIOS POST codes,EF,Setup page 15
+Award BIOS POST codes,FF,"Boot loader called (INT 19h), POST finished"
+AMI BIOS POST codes,Code,Meaning
+AMI BIOS POST codes,00,"Boot loader called (INT 19h), POST finished"
+AMI BIOS POST codes,02,"NMI off, power-on delay running"
+AMI BIOS POST codes,03,"Power-on delay over, soft reset check next"
+AMI BIOS POST codes,04,Soft reset or normal power-on being checked
+AMI BIOS POST codes,05,"Soft reset checked, cache off next"
+AMI BIOS POST codes,06,BIOS unpacked or its checksum running
+AMI BIOS POST codes,07,"BIOS checksum good, CPU setup next"
+AMI BIOS POST codes,08,CMOS checksum being worked out
+AMI BIOS POST codes,09,CMOS checksum done
+AMI BIOS POST codes,0A,CMOS date and time status set
+AMI BIOS POST codes,0B,"CMOS status set, keyboard controller next"
+AMI BIOS POST codes,0C,Keyboard controller ready for its self-test
+AMI BIOS POST codes,0D,Keyboard controller self-test sent
+AMI BIOS POST codes,0E,Keyboard controller self-test passed
+AMI BIOS POST codes,0F,Keyboard controller set up
+AMI BIOS POST codes,10,Keyboard controller command written
+AMI BIOS POST codes,11,Check whether Ins or End is held down
+AMI BIOS POST codes,12,DMA and interrupt controllers off next
+AMI BIOS POST codes,13,"Video off, chipset setup next"
+AMI BIOS POST codes,14,"Chipset set up, timer test next"
+AMI BIOS POST codes,15,Timer channel 2 test
+AMI BIOS POST codes,16,Timer channel 1 test
+AMI BIOS POST codes,17,Timer channel 0 test
+AMI BIOS POST codes,18,"Timers passed, memory refresh starting"
+AMI BIOS POST codes,19,Memory refresh started
+AMI BIOS POST codes,1A,"Refresh signal running, its timing next"
+AMI BIOS POST codes,1B,"Refresh timing good, first 64K test next"
+AMI BIOS POST codes,1C,"Video memory check, main or other card"
+AMI BIOS POST codes,1D,"Other card's video memory good, retrace next"
+AMI BIOS POST codes,1E,Video type recorded
+AMI BIOS POST codes,1F,Video mode being set
+AMI BIOS POST codes,20,First 64K address line test
+AMI BIOS POST codes,21,"Address lines good, parity test next"
+AMI BIOS POST codes,22,"Parity good, first 64K read/write test next"
+AMI BIOS POST codes,23,"First 64K good, BIOS stack set up next"
+AMI BIOS POST codes,24,Ready to fill in interrupt vectors
+AMI BIOS POST codes,25,Interrupt vectors filled in
+AMI BIOS POST codes,26,Keyboard controller input port read
+AMI BIOS POST codes,27,"Shared data set up, video next"
+AMI BIOS POST codes,28,Ready to set the video mode
+AMI BIOS POST codes,29,"Mono mode set, colour next"
+AMI BIOS POST codes,2A,Bus devices or colour mode set up
+AMI BIOS POST codes,2B,Video ROM about to be prepared
+AMI BIOS POST codes,2C,Looking for the video ROM
+AMI BIOS POST codes,2D,Video ROM finished
+AMI BIOS POST codes,2E,"After video ROM, video memory test if no VGA"
+AMI BIOS POST codes,2F,"No VGA found, video memory test next"
+AMI BIOS POST codes,30,"Video memory passed, retrace check next"
+AMI BIOS POST codes,31,"Video memory or retrace failed, trying the other card"
+AMI BIOS POST codes,32,Other card's video memory passed
+AMI BIOS POST codes,33,Video type checked against settings
+AMI BIOS POST codes,34,"Video checked, display mode next"
+AMI BIOS POST codes,35,Display mode set
+AMI BIOS POST codes,36,BIOS data area checked
+AMI BIOS POST codes,37,Power-on message next
+AMI BIOS POST codes,38,Power-on message shown
+AMI BIOS POST codes,39,"Cursor position saved, or bus errors shown"
+AMI BIOS POST codes,3A,Setup key message next
+AMI BIOS POST codes,3B,"Setup key message shown, memory test next"
+AMI BIOS POST codes,3C,Memory below 1 MB passed (older BIOS)
+AMI BIOS POST codes,3D,Memory above 1 MB passed (older BIOS)
+AMI BIOS POST codes,3E,Leaving protected mode (older BIOS)
+AMI BIOS POST codes,3F,Real mode reached (older BIOS)
+AMI BIOS POST codes,40,Protected mode tables being prepared
+AMI BIOS POST codes,41,"Video memory checked, tables next"
+AMI BIOS POST codes,42,"Tables ready, entering protected mode"
+AMI BIOS POST codes,43,"In protected mode, interrupts on next"
+AMI BIOS POST codes,44,"Interrupts on, memory wrap-around check next"
+AMI BIOS POST codes,45,Total memory being sized
+AMI BIOS POST codes,46,"Memory sized, test patterns being written"
+AMI BIOS POST codes,47,"Patterns in extended memory, base memory next"
+AMI BIOS POST codes,48,Patterns in base memory
+AMI BIOS POST codes,49,Memory below 1 MB found
+AMI BIOS POST codes,4A,Memory above 1 MB found
+AMI BIOS POST codes,4B,"Memory above 1 MB found, soft reset check next"
+AMI BIOS POST codes,4C,Memory below 1 MB cleared (soft reset)
+AMI BIOS POST codes,4D,Memory above 1 MB cleared (soft reset)
+AMI BIOS POST codes,4E,Memory test started
+AMI BIOS POST codes,4F,"Memory count on screen, main test running"
+AMI BIOS POST codes,50,Memory below 1 MB passed
+AMI BIOS POST codes,51,Shown memory size corrected
+AMI BIOS POST codes,52,Memory above 1 MB passed
+AMI BIOS POST codes,53,"Memory size saved, back to real mode next"
+AMI BIOS POST codes,54,Back in real mode
+AMI BIOS POST codes,55,"Registers restored, A20 off next"
+AMI BIOS POST codes,56,"A20 off, BIOS data area next"
+AMI BIOS POST codes,57,"A20, parity and NMI off"
+AMI BIOS POST codes,58,"Memory size corrected, message cleared next"
+AMI BIOS POST codes,59,"WAIT message shown, DMA test next"
+AMI BIOS POST codes,5A,Timer and keyboard interrupt check (older BIOS)
+AMI BIOS POST codes,5B,Timer interrupt good (older BIOS)
+AMI BIOS POST codes,5C,Keyboard interrupt check (older BIOS)
+AMI BIOS POST codes,5D,Timer or keyboard interrupt fault (older BIOS)
+AMI BIOS POST codes,5E,Interrupt controller fault (older BIOS)
+AMI BIOS POST codes,5F,Interrupt controller good (older BIOS)
+AMI BIOS POST codes,60,DMA page registers passed
+AMI BIOS POST codes,61,"Video memory checked, DMA 1 next"
+AMI BIOS POST codes,62,DMA controller 1 passed
+AMI BIOS POST codes,63,DMA controller 2 passed
+AMI BIOS POST codes,64,BIOS data area check halfway
+AMI BIOS POST codes,65,"DMA tests passed, DMA setup next"
+AMI BIOS POST codes,66,"DMA set up, interrupt controllers next"
+AMI BIOS POST codes,67,"Interrupt controllers set up, keyboard next"
+AMI BIOS POST codes,70,Keyboard test starting (older BIOS)
+AMI BIOS POST codes,71,Keyboard self-test finished (older BIOS)
+AMI BIOS POST codes,72,"Keyboard good, mouse check (older BIOS)"
+AMI BIOS POST codes,73,Keyboard and mouse data set (older BIOS)
+AMI BIOS POST codes,74,"Setup prompt, floppy next (older BIOS)"
+AMI BIOS POST codes,75,Floppy set up (older BIOS)
+AMI BIOS POST codes,76,Hard disk setup starting (older BIOS)
+AMI BIOS POST codes,77,Hard disk set up (older BIOS)
+AMI BIOS POST codes,79,Timer data next (older BIOS)
+AMI BIOS POST codes,7A,CMOS battery check (older BIOS)
+AMI BIOS POST codes,7B,CMOS battery checked (older BIOS)
+AMI BIOS POST codes,7D,Test results being reviewed (older BIOS)
+AMI BIOS POST codes,7E,Memory size saved to CMOS (older BIOS)
+AMI BIOS POST codes,7F,Extended NMI being turned on
+AMI BIOS POST codes,80,"Keyboard test, stuck keys looked for"
+AMI BIOS POST codes,81,Keyboard fault: a key is stuck or no reset
+AMI BIOS POST codes,82,Keyboard controller interface passed
+AMI BIOS POST codes,83,"Keyboard set up, keylock check next"
+AMI BIOS POST codes,84,Memory size compared with CMOS
+AMI BIOS POST codes,85,"Minor errors shown, password check next"
+AMI BIOS POST codes,86,Password checked
+AMI BIOS POST codes,87,Setup program about to start
+AMI BIOS POST codes,88,"Back from setup, screen cleared"
+AMI BIOS POST codes,89,Work after setup done
+AMI BIOS POST codes,8A,First screen message shown
+AMI BIOS POST codes,8B,"Message shown, video ROM copy or mouse next"
+AMI BIOS POST codes,8C,Setup choices being applied
+AMI BIOS POST codes,8D,"Setup choices applied, hard disk reset next"
+AMI BIOS POST codes,8E,"Hard disk controller reset, floppy next"
+AMI BIOS POST codes,8F,"Hard disk controller ready, floppy next"
+AMI BIOS POST codes,90,Floppy set up
+AMI BIOS POST codes,91,"Floppy set up, hard disk next"
+AMI BIOS POST codes,92,Hard disk set up
+AMI BIOS POST codes,93,BIOS data area check halfway
+AMI BIOS POST codes,94,"Hard disk set up, memory size next"
+AMI BIOS POST codes,95,"Memory size corrected, option ROMs from C800 next"
+AMI BIOS POST codes,96,About to run option ROMs from C800
+AMI BIOS POST codes,97,Option ROM check and start
+AMI BIOS POST codes,98,Option ROM finished
+AMI BIOS POST codes,99,Timer and printer addresses next
+AMI BIOS POST codes,9A,Timer and printer addresses set
+AMI BIOS POST codes,9B,Serial port addresses set
+AMI BIOS POST codes,9C,Coprocessor test next
+AMI BIOS POST codes,9D,Coprocessor set up
+AMI BIOS POST codes,9E,Keyboard type and Num Lock next
+AMI BIOS POST codes,9F,Keyboard type checked
+AMI BIOS POST codes,A0,Keyboard ID command sent
+AMI BIOS POST codes,A1,Cache test next
+AMI BIOS POST codes,A2,"Cache passed, minor errors shown next"
+AMI BIOS POST codes,A3,Key repeat rate next
+AMI BIOS POST codes,A4,"Key repeat set, memory wait states next"
+AMI BIOS POST codes,A5,"Wait states set, screen cleared next"
+AMI BIOS POST codes,A6,Parity and NMI on next
+AMI BIOS POST codes,A7,Parity and NMI on
+AMI BIOS POST codes,A8,Option ROM at E000 next
+AMI BIOS POST codes,A9,Option ROM at E000 finished
+AMI BIOS POST codes,AA,System summary next
+AMI BIOS POST codes,AB,DMI data being unpacked
+AMI BIOS POST codes,B0,System summary shown
+AMI BIOS POST codes,B1,"Last code copied, boot next"
+AMI BIOS POST codes,C2,"NMI off, power-on delay (early start)"
+AMI BIOS POST codes,C3,First memory check
+AMI BIOS POST codes,C5,"Power-on delay over, cache off next"
+AMI BIOS POST codes,C6,BIOS checksum running
+AMI BIOS POST codes,C7,BIOS checksum good
+AMI BIOS POST codes,C8,CMOS shutdown register passed
+AMI BIOS POST codes,CA,CMOS checksum done
+AMI BIOS POST codes,CB,CMOS status set
+AMI BIOS POST codes,CD,Keyboard controller self-test about to be sent
+AMI BIOS POST codes,CE,Keyboard controller self-test passed
+AMI BIOS POST codes,CF,Keyboard controller set up
+AMI BIOS POST codes,D0,"Boot block: NMI off, power-on delay"
+AMI BIOS POST codes,D1,Boot block: DMA and keyboard controller
+AMI BIOS POST codes,D2,Boot block: early chip setup
+AMI BIOS POST codes,D3,Boot block: memory being sized
+AMI BIOS POST codes,D4,"Boot block: back to real mode, stack next"
+AMI BIOS POST codes,D5,Boot block: BIOS copied to RAM
+AMI BIOS POST codes,D6,"Boot block: BIOS checksum, recovery key check"
+AMI BIOS POST codes,DD,Boot block: jump to the BIOS in RAM
+AMI BIOS POST codes,E0,"Recovery: floppy ready, base memory test"
+AMI BIOS POST codes,E1,Recovery: interrupt vectors
+AMI BIOS POST codes,E2,Recovery: DMA and interrupt controllers
+AMI BIOS POST codes,E9,"Recovery: floppy setup, first read"
+AMI BIOS POST codes,EA,Recovery: trying CD or ATAPI drive
+AMI BIOS POST codes,EB,"Recovery: CD off, floppy again"
+AMI BIOS POST codes,ED,Recovery: floppy drive started
+AMI BIOS POST codes,EE,Recovery: reading the disk in drive A
+AMI BIOS POST codes,EF,Recovery: disk read error
+AMI BIOS POST codes,F0,Recovery: looking for AMIBOOT.ROM
+AMI BIOS POST codes,F1,Recovery: AMIBOOT.ROM not found
+AMI BIOS POST codes,F2,Recovery: reading the disk's file table
+AMI BIOS POST codes,F3,Recovery: reading AMIBOOT.ROM
+AMI BIOS POST codes,F4,Recovery: AMIBOOT.ROM is the wrong size
+AMI BIOS POST codes,F5,Recovery: CPU cache off
+AMI BIOS POST codes,FA,Recovery: file checked against the flash chip
+AMI BIOS POST codes,FB,Recovery: flash chip type found
+AMI BIOS POST codes,FC,Recovery: flash chip being erased
+AMI BIOS POST codes,FD,Recovery: flash chip being written
+AMI BIOS POST codes,FF,"Recovery: flash written, restarting"
+Phoenix BIOS POST codes,Code,Meaning
+Phoenix BIOS POST codes,01,CPU register test
+Phoenix BIOS POST codes,02,Real mode check
+Phoenix BIOS POST codes,03,NMI off
+Phoenix BIOS POST codes,04,CPU type found
+Phoenix BIOS POST codes,05,DMA setup (older BIOS)
+Phoenix BIOS POST codes,06,Motherboard chips started
+Phoenix BIOS POST codes,07,"Shadow off, running from the ROM"
+Phoenix BIOS POST codes,08,Chipset loaded with first values
+Phoenix BIOS POST codes,09,POST-running flag set
+Phoenix BIOS POST codes,0A,CPU registers set
+Phoenix BIOS POST codes,0B,CPU cache on
+Phoenix BIOS POST codes,0C,Cache loaded with first values
+Phoenix BIOS POST codes,0D,First 64K parity test (older BIOS)
+Phoenix BIOS POST codes,0E,I/O chip setup
+Phoenix BIOS POST codes,0F,Local bus IDE setup
+Phoenix BIOS POST codes,10,Power management setup
+Phoenix BIOS POST codes,11,Second set of registers loaded
+Phoenix BIOS POST codes,12,CPU control word restored (warm boot)
+Phoenix BIOS POST codes,13,PCI bus master devices setup
+Phoenix BIOS POST codes,14,Keyboard controller setup
+Phoenix BIOS POST codes,15,"First 64K, data bit 5 fault (older BIOS)"
+Phoenix BIOS POST codes,16,BIOS ROM checksum
+Phoenix BIOS POST codes,17,Cache set before memory sizing
+Phoenix BIOS POST codes,18,Timer setup
+Phoenix BIOS POST codes,19,"First 64K, data bit 9 fault (older BIOS)"
+Phoenix BIOS POST codes,1A,DMA controller setup
+Phoenix BIOS POST codes,1B,"First 64K, data bit 11 fault (older BIOS)"
+Phoenix BIOS POST codes,1C,Interrupt controller reset
+Phoenix BIOS POST codes,1D,"First 64K, data bit 13 fault (older BIOS)"
+Phoenix BIOS POST codes,1E,"First 64K, data bit 14 fault (older BIOS)"
+Phoenix BIOS POST codes,1F,"First 64K, data bit 15 fault (older BIOS)"
+Phoenix BIOS POST codes,20,Memory refresh test
+Phoenix BIOS POST codes,21,DMA controller 1 test (older BIOS)
+Phoenix BIOS POST codes,22,Keyboard controller test
+Phoenix BIOS POST codes,23,Interrupt controller 2 mask test (older BIOS)
+Phoenix BIOS POST codes,24,ES register opened to 4 GB
+Phoenix BIOS POST codes,25,Interrupt vectors loading (older BIOS)
+Phoenix BIOS POST codes,26,A20 line on
+Phoenix BIOS POST codes,27,Keyboard controller test (older BIOS)
+Phoenix BIOS POST codes,28,Memory sized
+Phoenix BIOS POST codes,29,POST memory manager setup
+Phoenix BIOS POST codes,2A,First 512K cleared
+Phoenix BIOS POST codes,2B,Video memory test (older BIOS)
+Phoenix BIOS POST codes,2C,Memory fault on an address line
+Phoenix BIOS POST codes,2D,Video retrace test (older BIOS)
+Phoenix BIOS POST codes,2E,Memory fault on a data bit
+Phoenix BIOS POST codes,2F,Cache on before BIOS shadow
+Phoenix BIOS POST codes,30,"Memory fault, or colour screen working (older BIOS)"
+Phoenix BIOS POST codes,31,Mono screen working (older BIOS)
+Phoenix BIOS POST codes,32,CPU and bus clock measured
+Phoenix BIOS POST codes,33,Phoenix dispatch manager setup
+Phoenix BIOS POST codes,34,Timer tick test (older BIOS)
+Phoenix BIOS POST codes,35,Shutdown test (older BIOS)
+Phoenix BIOS POST codes,36,Warm restart
+Phoenix BIOS POST codes,37,Motherboard chipset set again
+Phoenix BIOS POST codes,38,BIOS copied to RAM
+Phoenix BIOS POST codes,39,Cache set again
+Phoenix BIOS POST codes,3A,Cache sized
+Phoenix BIOS POST codes,3B,Clock test (older BIOS)
+Phoenix BIOS POST codes,3C,Chipset fine settings
+Phoenix BIOS POST codes,3D,Registers loaded from CMOS
+Phoenix BIOS POST codes,3E,Coprocessor test (older BIOS)
+Phoenix BIOS POST codes,40,CPU speed set
+Phoenix BIOS POST codes,41,Extended memory for RomPilot
+Phoenix BIOS POST codes,42,Interrupt vectors set
+Phoenix BIOS POST codes,44,BIOS interrupts set
+Phoenix BIOS POST codes,45,Motherboard devices setup
+Phoenix BIOS POST codes,46,ROM copyright text check
+Phoenix BIOS POST codes,47,PCI option ROM manager setup
+Phoenix BIOS POST codes,48,Video compared with CMOS
+Phoenix BIOS POST codes,49,PCI bus and cards setup
+Phoenix BIOS POST codes,4A,All video cards started
+Phoenix BIOS POST codes,4B,Quiet boot screen
+Phoenix BIOS POST codes,4C,Video BIOS copied to RAM
+Phoenix BIOS POST codes,4E,Copyright text shown
+Phoenix BIOS POST codes,4F,MultiBoot setup
+Phoenix BIOS POST codes,50,CPU type and speed shown
+Phoenix BIOS POST codes,51,EISA board setup
+Phoenix BIOS POST codes,52,Keyboard test
+Phoenix BIOS POST codes,54,Key click set
+Phoenix BIOS POST codes,56,Keyboard or USB devices on
+Phoenix BIOS POST codes,58,Check for unexpected interrupts
+Phoenix BIOS POST codes,59,POST display service setup
+Phoenix BIOS POST codes,5A,"""Press F2 for setup"" shown"
+Phoenix BIOS POST codes,5B,CPU cache off
+Phoenix BIOS POST codes,5C,Memory 512K to 640K test
+Phoenix BIOS POST codes,5E,Protected mode test (older BIOS)
+Phoenix BIOS POST codes,60,Extended memory test
+Phoenix BIOS POST codes,62,Extended memory address lines test
+Phoenix BIOS POST codes,64,Maker's own code 1
+Phoenix BIOS POST codes,66,Cache fine settings
+Phoenix BIOS POST codes,67,Multi-CPU interrupt controller setup
+Phoenix BIOS POST codes,68,CPU and external cache on
+Phoenix BIOS POST codes,69,System management memory setup
+Phoenix BIOS POST codes,6A,External cache size shown
+Phoenix BIOS POST codes,6B,Custom defaults loaded
+Phoenix BIOS POST codes,6C,Shadow message shown
+Phoenix BIOS POST codes,6E,Upper memory address shown
+Phoenix BIOS POST codes,70,Error messages shown
+Phoenix BIOS POST codes,72,Settings checked for errors
+Phoenix BIOS POST codes,74,Real-time clock test
+Phoenix BIOS POST codes,76,Keyboard errors checked
+Phoenix BIOS POST codes,78,Coprocessor detected (older BIOS)
+Phoenix BIOS POST codes,7A,Serial ports found (older BIOS)
+Phoenix BIOS POST codes,7C,Hardware interrupts set
+Phoenix BIOS POST codes,7D,System monitoring setup
+Phoenix BIOS POST codes,7E,Coprocessor setup
+Phoenix BIOS POST codes,80,On-board ports and IRQs off
+Phoenix BIOS POST codes,81,Late device setup
+Phoenix BIOS POST codes,82,Serial ports found
+Phoenix BIOS POST codes,83,Extra IDE controllers setup
+Phoenix BIOS POST codes,84,Parallel ports found
+Phoenix BIOS POST codes,85,ISA Plug and Play cards setup
+Phoenix BIOS POST codes,86,On-board ports set again
+Phoenix BIOS POST codes,87,Motherboard configurable devices setup
+Phoenix BIOS POST codes,88,BIOS data area set
+Phoenix BIOS POST codes,89,NMI on
+Phoenix BIOS POST codes,8A,Extended BIOS data area set
+Phoenix BIOS POST codes,8B,PS/2 mouse test and setup
+Phoenix BIOS POST codes,8C,Floppy controller setup
+Phoenix BIOS POST codes,8E,Boot loader called (older BIOS)
+Phoenix BIOS POST codes,8F,Hard disks counted
+Phoenix BIOS POST codes,90,Hard disk controllers setup
+Phoenix BIOS POST codes,91,Local bus hard disk controllers setup
+Phoenix BIOS POST codes,92,Maker's own code 2
+Phoenix BIOS POST codes,93,Multi-CPU table built
+Phoenix BIOS POST codes,94,A20 line off
+Phoenix BIOS POST codes,95,CD-ROM boot set up
+Phoenix BIOS POST codes,96,ES register back to normal
+Phoenix BIOS POST codes,97,Multi-CPU table corrected
+Phoenix BIOS POST codes,98,Option ROMs looked for
+Phoenix BIOS POST codes,99,SMART disk check
+Phoenix BIOS POST codes,9A,Option ROMs copied to RAM
+Phoenix BIOS POST codes,9C,Power management on
+Phoenix BIOS POST codes,9D,Security setup
+Phoenix BIOS POST codes,9E,Hardware interrupts on
+Phoenix BIOS POST codes,9F,ATA and SCSI drives counted
+Phoenix BIOS POST codes,A0,Time of day set
+Phoenix BIOS POST codes,A1,Keylock check
+Phoenix BIOS POST codes,A2,Keylock check
+Phoenix BIOS POST codes,A4,Key repeat rate set
+Phoenix BIOS POST codes,A8,F2 message removed
+Phoenix BIOS POST codes,AA,F2 key looked for
+Phoenix BIOS POST codes,AC,Setup entered
+Phoenix BIOS POST codes,AE,Boot flag cleared
+Phoenix BIOS POST codes,B0,Errors checked
+Phoenix BIOS POST codes,B1,RomPilot told POST is ending
+Phoenix BIOS POST codes,B2,"POST done, ready to boot"
+Phoenix BIOS POST codes,B4,One short beep before boot
+Phoenix BIOS POST codes,B5,Quiet boot screen ended
+Phoenix BIOS POST codes,B6,Password check
+Phoenix BIOS POST codes,B7,ACPI setup
+Phoenix BIOS POST codes,B8,Descriptor table cleared
+Phoenix BIOS POST codes,B9,Boot prepared
+Phoenix BIOS POST codes,BA,SMBIOS (DMI) data setup
+Phoenix BIOS POST codes,BB,Plug and Play option ROMs setup
+Phoenix BIOS POST codes,BC,Parity error flags cleared
+Phoenix BIOS POST codes,BD,Boot menu shown
+Phoenix BIOS POST codes,BE,Screen cleared
+Phoenix BIOS POST codes,BF,Virus and backup reminders
+Phoenix BIOS POST codes,C0,Boot loader called (INT 19h)
+Phoenix BIOS POST codes,C1,POST error manager setup
+Phoenix BIOS POST codes,C2,Error log setup
+Phoenix BIOS POST codes,C3,Error display setup
+Phoenix BIOS POST codes,C4,Error handler setup
+Phoenix BIOS POST codes,C5,Plug and Play CMOS
+Phoenix BIOS POST codes,C6,Notebook dock setup
+Phoenix BIOS POST codes,C7,Notebook dock late setup
+Phoenix BIOS POST codes,C8,Forced check
+Phoenix BIOS POST codes,C9,Extended checksum
+Phoenix BIOS POST codes,CA,INT 15h sent to a remote keyboard
+Phoenix BIOS POST codes,CB,INT 13h sent to memory disks
+Phoenix BIOS POST codes,CC,INT 10h sent to a serial screen
+Phoenix BIOS POST codes,CD,PCMCIA I/O and memory mapped
+Phoenix BIOS POST codes,CE,Digitizer setup
+Phoenix BIOS POST codes,D0,Interrupt handler error
+Phoenix BIOS POST codes,D2,Unknown interrupt
+Phoenix BIOS POST codes,D4,Interrupt still waiting error
+Phoenix BIOS POST codes,D6,Option ROM start error
+Phoenix BIOS POST codes,D8,Shutdown error
+Phoenix BIOS POST codes,DA,Extended block move
+Phoenix BIOS POST codes,DC,Shutdown 10 error
+Phoenix BIOS POST codes,E0,Boot block: chipset
+Phoenix BIOS POST codes,E1,Boot block: bridge
+Phoenix BIOS POST codes,E2,Boot block: CPU
+Phoenix BIOS POST codes,E3,Boot block: system timer
+Phoenix BIOS POST codes,E4,Boot block: system I/O
+Phoenix BIOS POST codes,E5,Boot block: recovery boot check
+Phoenix BIOS POST codes,E6,Boot block: BIOS checksum
+Phoenix BIOS POST codes,E7,Boot block: jump to the BIOS
+Phoenix BIOS POST codes,E8,Boot block: memory segment opened
+Phoenix BIOS POST codes,E9,Boot block: multi-CPU
+Phoenix BIOS POST codes,EA,Boot block: maker's own code
+Phoenix BIOS POST codes,EB,Boot block: interrupt and DMA controllers
+Phoenix BIOS POST codes,EC,Boot block: memory type
+Phoenix BIOS POST codes,ED,Boot block: memory size
+Phoenix BIOS POST codes,EE,Boot block: copied to RAM
+Phoenix BIOS POST codes,EF,Boot block: memory test
+Phoenix BIOS POST codes,F0,Boot block: interrupt vectors
+Phoenix BIOS POST codes,F1,Boot block: real-time clock
+Phoenix BIOS POST codes,F2,Boot block: video
+Phoenix BIOS POST codes,F3,Boot block: system management
+Phoenix BIOS POST codes,F4,Boot block: one beep
+Phoenix BIOS POST codes,F5,Boot block: memory segment closed
+Phoenix BIOS POST codes,F6,Boot block: starting mini DOS
+Phoenix BIOS POST codes,F7,Boot block: starting full DOS
+AMI BIOS beeps,Beeps,Meaning
+AMI BIOS beeps,1 short,Memory refresh fault
+AMI BIOS beeps,2 short,Memory parity error
+AMI BIOS beeps,3 short,First 64K of memory fault
+AMI BIOS beeps,4 short,System timer fault
+AMI BIOS beeps,5 short,CPU fault
+AMI BIOS beeps,6 short,Keyboard controller or A20 fault
+AMI BIOS beeps,7 short,CPU virtual mode error
+AMI BIOS beeps,8 short,Video memory fault
+AMI BIOS beeps,9 short,BIOS ROM checksum error
+AMI BIOS beeps,10 short,CMOS shutdown register error
+AMI BIOS beeps,11 short,Cache memory fault
+AMI BIOS beeps,1 long 2 short,Video fault
+AMI BIOS beeps,1 long 3 short,Memory fault
+AMI BIOS beeps,1 long 8 short,Display test failed
+Award BIOS beeps,Beeps,Meaning
+Award BIOS beeps,1 short,Normal start
+Award BIOS beeps,2 short,"Minor error, check setup"
+Award BIOS beeps,1 long 1 short,Memory or motherboard fault
+Award BIOS beeps,1 long 2 short,Video card fault
+Award BIOS beeps,1 long 3 short,Keyboard controller fault (video on some versions)
+Award BIOS beeps,1 long 9 short,BIOS flash chip fault
+Phoenix BIOS beeps,Beeps,Meaning
+Phoenix BIOS beeps,1-1-1-3,Real mode check
+Phoenix BIOS beeps,1-1-2-1,CPU type found
+Phoenix BIOS beeps,1-1-2-3,Motherboard chips started
+Phoenix BIOS beeps,1-1-3-1,Chipset loaded with first values
+Phoenix BIOS beeps,1-1-3-2,POST-running flag set
+Phoenix BIOS beeps,1-1-3-3,CPU registers set
+Phoenix BIOS beeps,1-1-4-1,Cache loaded with first values
+Phoenix BIOS beeps,1-1-4-3,I/O chip setup
+Phoenix BIOS beeps,1-2-1-1,Power management setup
+Phoenix BIOS beeps,1-2-1-2,Second set of registers loaded
+Phoenix BIOS beeps,1-2-1-3,Maker's own code 0
+Phoenix BIOS beeps,1-2-2-1,Keyboard controller setup
+Phoenix BIOS beeps,1-2-2-3,BIOS ROM checksum
+Phoenix BIOS beeps,1-2-3-1,Timer setup
+Phoenix BIOS beeps,1-2-3-3,DMA controller setup
+Phoenix BIOS beeps,1-2-4-1,Interrupt controller reset
+Phoenix BIOS beeps,1-3-1-1,Memory refresh test
+Phoenix BIOS beeps,1-3-1-3,Keyboard controller test
+Phoenix BIOS beeps,1-3-2-1,ES register opened to 4 GB
+Phoenix BIOS beeps,1-3-3-1,Memory sized
+Phoenix BIOS beeps,1-3-3-3,First 512K cleared
+Phoenix BIOS beeps,1-3-4-1,Memory fault on an address line
+Phoenix BIOS beeps,1-3-4-3,Memory fault in the first 512K
+Phoenix BIOS beeps,1-4-1-3,CPU and bus clock measured
+Phoenix BIOS beeps,1-4-2-4,Motherboard chipset set again
+Phoenix BIOS beeps,1-4-3-1,BIOS copied to RAM
+Phoenix BIOS beeps,1-4-3-2,Cache set again
+Phoenix BIOS beeps,1-4-3-3,Cache sized
+Phoenix BIOS beeps,1-4-4-1,Chipset fine settings
+Phoenix BIOS beeps,1-4-4-2,Registers loaded from CMOS
+Phoenix BIOS beeps,2-1-1-1,CPU speed set
+Phoenix BIOS beeps,2-1-1-3,Interrupt vectors set
+Phoenix BIOS beeps,2-1-2-1,BIOS interrupts set
+Phoenix BIOS beeps,2-1-2-3,ROM copyright text check
+Phoenix BIOS beeps,2-1-2-4,PCI option ROM manager setup
+Phoenix BIOS beeps,2-1-3-1,Video compared with CMOS
+Phoenix BIOS beeps,2-1-3-2,PCI bus and cards setup
+Phoenix BIOS beeps,2-1-3-3,All video cards started
+Phoenix BIOS beeps,2-1-4-1,Video BIOS copied to RAM
+Phoenix BIOS beeps,2-1-4-3,Copyright text shown
+Phoenix BIOS beeps,2-2-1-1,CPU type and speed shown
+Phoenix BIOS beeps,2-2-1-3,Keyboard test
+Phoenix BIOS beeps,2-2-2-1,Key click set
+Phoenix BIOS beeps,2-2-2-3,Keyboard on
+Phoenix BIOS beeps,2-2-3-1,Check for unexpected interrupts
+Phoenix BIOS beeps,2-2-3-3,"""Press F2 for setup"" shown"
+Phoenix BIOS beeps,2-2-4-1,Memory 512K to 640K test
+Phoenix BIOS beeps,2-3-1-1,Extended memory test
+Phoenix BIOS beeps,2-3-1-3,Extended memory address lines test
+Phoenix BIOS beeps,2-3-2-1,Maker's own code 1
+Phoenix BIOS beeps,2-3-2-3,Cache fine settings
+Phoenix BIOS beeps,2-3-3-1,CPU and external cache on
+Phoenix BIOS beeps,2-3-3-3,External cache size shown
+Phoenix BIOS beeps,2-3-4-1,Shadow message shown
+Phoenix BIOS beeps,2-4-1-1,Error messages shown
+Phoenix BIOS beeps,2-4-1-3,Settings checked for errors
+Phoenix BIOS beeps,2-4-2-1,Real-time clock test
+Phoenix BIOS beeps,2-4-2-3,Keyboard errors checked
+Phoenix BIOS beeps,2-4-4-1,Hardware interrupts set
+Phoenix BIOS beeps,2-4-4-3,Coprocessor setup
+Phoenix BIOS beeps,3-1-1-1,On-board ports and IRQs off
+Phoenix BIOS beeps,3-1-1-3,Serial ports found
+Phoenix BIOS beeps,3-1-2-1,Parallel ports found
+Phoenix BIOS beeps,3-1-2-3,On-board ports set again
+Phoenix BIOS beeps,3-1-3-1,BIOS data area set
+Phoenix BIOS beeps,3-1-3-3,Extended BIOS data area set
+Phoenix BIOS beeps,3-1-4-1,Floppy controller setup
+Phoenix BIOS beeps,3-2-1-1,Hard disk controllers setup
+Phoenix BIOS beeps,3-2-1-2,Local bus hard disk controllers setup
+Phoenix BIOS beeps,3-2-1-3,Maker's own code 2
+Phoenix BIOS beeps,3-2-2-1,A20 line off
+Phoenix BIOS beeps,3-2-2-3,ES register back to normal
+Phoenix BIOS beeps,3-2-3-1,Option ROMs looked for
+Phoenix BIOS beeps,1-1-3,CMOS or its battery fault (older BIOS)
+Phoenix BIOS beeps,1-1-4,BIOS ROM checksum fault (older BIOS)
+Phoenix BIOS beeps,1-2-1,System timer fault (older BIOS)
+Phoenix BIOS beeps,1-2-2,DMA setup fault (older BIOS)
+Phoenix BIOS beeps,1-2-3,DMA page register fault (older BIOS)
+Phoenix BIOS beeps,1-3-1,Memory refresh fault (older BIOS)
+Phoenix BIOS beeps,1-3-3,First 64K memory fault (older BIOS)
+Phoenix BIOS beeps,1-3-4,First 64K odd/even fault (older BIOS)
+Phoenix BIOS beeps,1-4-1,First 64K address line fault (older BIOS)
+Phoenix BIOS beeps,1-4-2,First 64K parity fault (older BIOS)
+Phoenix BIOS beeps,2-1-1,First 64K data bit fault (older BIOS)
+Phoenix BIOS beeps,3-1-1,DMA controller fault (older BIOS)
+Phoenix BIOS beeps,3-1-2,DMA controller fault (older BIOS)
+Phoenix BIOS beeps,3-1-3,Interrupt mask register fault (older BIOS)
+Phoenix BIOS beeps,3-2-4,Keyboard controller fault (older BIOS)
+Phoenix BIOS beeps,3-3-4,Video memory fault (older BIOS)
+Phoenix BIOS beeps,3-4-2,Video retrace fault (older BIOS)
+Phoenix BIOS beeps,4-2-1,Timer tick fault (older BIOS)
+Phoenix BIOS beeps,4-2-2,Shutdown fault (older BIOS)
+Phoenix BIOS beeps,4-2-3,A20 line fault (older BIOS)
+Phoenix BIOS beeps,4-2-4,Unexpected interrupt in protected mode (older BIOS)
+Phoenix BIOS beeps,4-3-1,Memory fault above 64K (older BIOS)
+Phoenix BIOS beeps,4-3-3,Timer channel 2 fault (older BIOS)
+Phoenix BIOS beeps,4-3-4,Clock fault (older BIOS)
+Phoenix BIOS beeps,4-4-1,Serial port fault (older BIOS)
+Phoenix BIOS beeps,4-4-2,Parallel port fault (older BIOS)
+Phoenix BIOS beeps,4-4-3,Coprocessor fault (older BIOS)
+IBM BIOS beeps,Beeps,Meaning
+IBM BIOS beeps,1 short,Normal start
+IBM BIOS beeps,2 short,"Error, see the screen"
+IBM BIOS beeps,1 long 1 short,Motherboard fault
+IBM BIOS beeps,1 long 2 short,Mono or CGA video fault
+IBM BIOS beeps,1 long 3 short,EGA video fault
+IBM BIOS beeps,3 long,Keyboard fault
