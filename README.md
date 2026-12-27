@@ -41,6 +41,10 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 |---|---|
 | ![ISA Sentinel demo main window](images/demo-main-window.png) | ![Simulated PC text screen](images/demo-simulated-screen.png) |
 
+| Logic analyser |
+|---|
+| ![ISA Sentinel logic analyser](images/logic-analyser.png) |
+
 ## Capabilities
 
 **Bus capture and analysis**
