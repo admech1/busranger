@@ -1,10 +1,10 @@
-# ISA Sentinel host software
+# Bus Ranger host software
 
-This is the desktop app and the host Python scripts for the ISA Sentinel card. It is heavily a work in progress. Suggestions are welcome.
+This is the desktop app and the host Python scripts for the Bus Ranger card. It is heavily a work in progress. Suggestions are welcome.
 
 The desktop app is version 0.12.1. It is C++17 with Qt 6, and it builds on Windows and Linux. The scripts in `tools` are Python 3.
 
-On Windows, you can download the ready-to-run demo zip from [Releases](https://github.com/admech1/isa-sentinel/releases/latest). You can also build the app from the source here.
+On Windows, you can download the ready-to-run demo zip from [Releases](https://github.com/admech1/busranger/releases/latest). You can also build the app from the source here.
 
 ## Try it without the card
 

@@ -1,4 +1,4 @@
-# ISA Sentinel desktop app
+# Bus Ranger desktop app
 
 C++17 and Qt 6, for Windows and Linux. You can try it without any hardware.
 

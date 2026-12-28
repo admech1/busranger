@@ -1,4 +1,6 @@
-# ISA Sentinel
+# Bus Ranger
+
+<p align="center"><img src="images/busranger-logo.png" alt="Bus Ranger" width="320"></p>
 
 **This is an example of mission creep: this started out as a TL431 crowbar board with adjustable trimpots.**
 
@@ -27,11 +29,11 @@ None of these revisions has been built yet. Features are marked:
 | 🔌 | Wired on the board, no software yet |
 | 📋 | Planned idea, nothing written yet |
 
-Host software, desktop app 0.12.1 and the Python scripts, is in [software/](software/). It is a work in progress. A ready-to-run Windows demo is in [Releases](https://github.com/admech1/isa-sentinel/releases/latest). See [software/README.md](software/README.md) for how to build it.
+Host software, desktop app 0.12.1 and the Python scripts, is in [software/](software/). It is a work in progress. A ready-to-run Windows demo is in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for how to build it.
 
 ## Try the desktop app without hardware
 
-Download `ISA-Sentinel-demo-0.12.1-windows-x64.zip` from [Releases](https://github.com/admech1/isa-sentinel/releases/latest), unzip it and start `atxovp.exe`. Leave Source on "Simulated rig", press Connect, then Power ON.
+Download `ISA-Sentinel-demo-0.12.1-windows-x64.zip` from [Releases](https://github.com/admech1/busranger/releases/latest), unzip it and start `atxovp.exe`. Leave Source on "Simulated rig", press Connect, then Power ON.
 
 You will see simulated supply rails, POST codes with their meanings, the detected BIOS and the text screen of a simulated PC as it boots into DOS. Use the Simulator menu to inject faults. All values and the PC screen are made up. This demo has not been used with a real rev 18.3 card, because none has been built yet.
 
@@ -39,11 +41,11 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 
 | Demo main window (Simulated rig) | Simulated PC text screen |
 |---|---|
-| ![ISA Sentinel demo main window](images/demo-main-window.png) | ![Simulated PC text screen](images/demo-simulated-screen.png) |
+| ![Bus Ranger demo main window](images/demo-main-window.png) | ![Simulated PC text screen](images/demo-simulated-screen.png) |
 
 | Logic analyser |
 |---|
-| ![ISA Sentinel logic analyser](images/logic-analyser.png) |
+| ![Bus Ranger logic analyser](images/logic-analyser.png) |
 
 ## Capabilities
 
