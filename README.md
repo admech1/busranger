@@ -16,7 +16,7 @@
 
 Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot, and for testing other ISA cards such as sound, graphics and I/O cards. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules. The ISA Debug Card is a 6-layer ENIG PCB with filled and capped via-in-pad (POFV) for CSG324 BGA fanout.
 
-The ISA Debug Card and the ATX Sense board each work on their own: use the card alone in an ISA PC (8-bit functions only in an 8-bit slot), or the sense board alone with a 20-pin ATX or AT P8/P9 supply (AT motherboards need an adaptor cable), or link them over Cat6 to share power data, time sync and control.
+The ISA Debug Card and the ATX Sense board each work on their own: use the card alone in an ISA PC, or the sense board alone with a 20-pin ATX or AT P8/P9 supply, or link them over Cat6 to share power data, time sync and control.
 
 None of these revisions has been built yet. Features are marked:
 
@@ -49,7 +49,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 
 **Bus capture and analysis**
 - ✅ Port 80h POST codes, live with their meanings and timestamps; 🧪 side-by-side comparison of the last 8 boots, with the time spent on each code and differing codes highlighted; 🧪 two POST ports at once
-- 🧪 Full 16-bit ISA logic analyser on a Spartan-6 XC6SLX25T: every I/O, memory, DMA and refresh cycle logged at 10 ns steps, with search, address triggers and VCD/CSV export (the 16-bit lines need three hand-soldered SN74LVTH245A chips)
+- 🧪 Full 16-bit ISA logic analyser on a Spartan-6 XC6SLX25T: every I/O, memory, DMA and refresh cycle logged at 10 ns steps, with search, address triggers and VCD/CSV export
 - ✅ Bus health: clock speeds, cycle counts, IRQ and DMA activity
 - ✅ Listens to what the PC sends to its own COM1–4 and to debug port E9h (listen-only)
 - ✅ PC speaker beep codes, with length and pitch
@@ -83,7 +83,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 - 🧪 Slot-side 82077 floppy controller at 3F0h/370h, two drives from images, 160 KB to 2.88 MB
 
 **Video**
-- ✅ Live text screen from an ISA video card, read off the bus (🧪 colour on rev 18)
+- ✅ Live text screen from an ISA video card, read off the bus (🧪 colour on rev 20)
 - 🧪 Acts as the PC's graphics card: a Tseng ET4000AX look-alike with 1 MB in onboard PSRAM. Text 80x25/80x50, standard CGA/EGA/VGA modes and SVGA up to 1024x768 in 256 colours, sent over Gigabit Ethernet to a viewer on another PC. Its video BIOS needs a 486 or later, every other graphics card must be removed, and the debug functions are off while it runs. DOS and Doom have run on an emulated PC; Windows hasn't been tried
 - 📋 Planned: selectable FPGA session profiles, pre-built and timing-checked, loaded on demand by the app, which resets the test PC and greys out features not in the active design: Full debug (everything in the debug design, with a real video card), Video + debug (basic graphics, POST codes, basic capture, keyboard and mouse) and Full graphics (ET4000AX up to 1024x768, keyboard and mouse). Changing session type restarts the test PC; no board change needed
 - No VGA or HDMI connector; for VLB, PCI and AGP video, use an external capture dongle
