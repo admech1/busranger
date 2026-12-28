@@ -6,9 +6,9 @@
 |---|---|
 | ![ISA Debug Card rev 1](images/isa-debug-card-rev1.jpg) | ![ISA Debug Card rev 2](images/isa-debug-card-rev2.jpg) |
 
-| ISA Debug Card Rev 2 (rear) | ISA Debug Card Rev 6.3 (USB SuperSpeed variant, 3D view) | ISA Debug Card Rev 18.3 (3D view) |
-|---|---|---|
-| ![ISA Debug Card rev 2 rear](images/isa-debug-card-rev2-rear.jpg) | ![ISA Debug Card rev 6.3 — USB SuperSpeed variant, 3D view](images/isa-debug-card-rev6.3-usb-superspeed-3d.png) | ![ISA Debug Card rev 18.3 — 3D view](images/isa-debug-card-rev18.3-3d.png) |
+| ISA Debug Card Rev 2 (rear) | ISA Debug Card Rev 18.3 (3D view) |
+|---|---|
+| ![ISA Debug Card rev 2 rear](images/isa-debug-card-rev2-rear.jpg) | ![ISA Debug Card rev 18.3 — 3D view](images/isa-debug-card-rev18.3-3d.png) |
 
 | ATX Sense Board Rev 1 | ATX Sense Board Rev 1 (rear) | ATX Sense Board Rev 15.4 (3D view) |
 |---|---|---|
