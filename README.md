@@ -57,6 +57,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 **Active bus control**
 - 🔌 16-bit ISA bus mastering: requests the bus via DRQ/DACK, asserts MASTER#, and drives the address, data and command lines itself (for example to test RAM directly)
 - 🧪 Raises IRQ3–7, 9–12, 14, 15 for the emulated serial port, and IRQ6 and DRQ2 for the emulated floppy controller; 🔌 DRQ0, 1, 3, 5–7, IOCHCK# (NMI), 0WS#, REFRESH#, IOCS16#
+- 📋 Planned for the next revision: each ISA interrupt line (IRQ3–7, 9, 10–12, 14, 15) and each DMA request line (DRQ0–3, 5–7) driven on its own, so emulated devices no longer have to share interrupt or DMA lines (see below)
 - 🧪 Two-way COM port: an emulated 16550 at 3F8h/2F8h/3E8h/2E8h that the PC reads and writes like a real serial port, bridged to a window or TCP port on the host (needs the `card.py` script running on the host)
 - 🧪 Option ROM serving (8 KB, D0000h by default)
 - 📋 Planned: ISA network card emulation (such as NE2000), bridging the vintage PC onto the LAN over the card's Gigabit Ethernet or ESP32-C3 Wi-Fi
@@ -89,6 +90,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 
 **Sound card testing**
 - 🧪 3.5 mm stereo line input into a 24-bit PCM1808 ADC, streamed to the PC and saved as WAV
+- 📋 Planned for the next revision: 3.5 mm stereo line output from a PCM5100A DAC (see below)
 - ✅ DOS Sound Blaster 16 / ViBRA test (DSP, IRQ, DMA, loopback), tested on a CT4170; the loopback used that card's own input
 
 **Power and protection on the card**
@@ -119,6 +121,26 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 - ✅ XT (set 1) and AT/PS/2 (set 2) scan codes over the wireless link, tested with a stand-in ESP32-C3; 🔌 typing into the test PC from the host, or from a USB or BLE keyboard, so one keyboard can serve both the host and the PC under test. No mouse port on the module itself
 - 📋 Planned: host app capture window (with a release hotkey) that pipes the host keyboard through the keyboard module and the host mouse over USB as a Microsoft serial mouse into the card's emulated 16550 COM port, so one keyboard and mouse can drive both the host and the PC under test
 - 📋 Planned: German (QWERTZ) keyboard layout and German UI language in the host app (for Necroware and CPU Galaxy)
+
+## Planned for the next ISA Debug Card revision
+
+Decided on 28 December 2026. These changes are not in rev 18.6 or any earlier revision, and no new revision has been drawn yet.
+
+**Stereo audio output (PCM5100A)**
+- 📋 3.5 mm stereo line output from a TI PCM5100A I²S DAC (up to 32-bit, 384 kHz), giving a ground-referenced 2.1 Vrms line output, driven by the Spartan-6 FPGA
+- The DAC shares the I²S clocks `AUD_MCLK`, `AUD_BCK` and `AUD_LRCK` with the existing PCM1808 ADC. One of the spare FPGA pins drives the DAC's data input (`AUD_DIN`)
+- 📋 Intended uses: hardware-synthesised or emulated ISA sound cards (AdLib / OPL2 / OPL3, Sound Blaster / SB16, PC speaker, Covox and similar), and low-latency audio streamed to and from the host PC over Gigabit Ethernet or USB, alongside the PCM1808 24-bit stereo capture input
+
+**Independent interrupt and DMA request lines**
+- On rev 18.3 to 18.6 the interrupt and DMA request outputs are set through the `U_SR1`/`U_SR2` shift registers, and lines share output levels, so two emulated devices can clash. For example, a serial mouse on the emulated COM1/COM2 port can't normally run together with the emulated floppy controller
+- 📋 Planned fix: 16 of the 19 spare user I/O pins on `U_FPGA` go straight to the `A` inputs of the `74LVC126` buffers: 11 `IRQ*_LVL` lines and 5 extra `DRQ*_LVL` lines, reusing `DRQ_LVL8` and `DRQ_LVL16` for the other two DRQs. All 11 IRQs (IRQ3–7, 9, 10–12, 14, 15) and all 7 DRQs (DRQ0–3, 5–7) are then driven independently, each push-pull or tri-stated
+- `U_SR1`/`U_SR2` stay, but only as the static mask of which IRQs and DRQs this card owns (the buffer output enables)
+- An interrupt change then takes one FPGA clock cycle instead of a 16-bit shift register update
+- This lets the emulated floppy, serial mouse / UARTs, Sound Blaster DMA and IRQ, SCSI/IDE, and network or storage devices run at the same time without bus contention
+- Of the 3 spare FPGA pins left, 1 is used for `AUD_DIN`, leaving 2 spare
+
+**6-layer PCB**
+- 📋 The next revision is planned as a 6-layer board with ENIG finish and filled and capped via-in-pad (POFV), for clean fanout of the CSG324 BGA FPGA
 
 ## Related project
 
