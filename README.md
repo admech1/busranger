@@ -14,7 +14,7 @@
 |---|---|---|
 | ![ATX Sense board rev 1](images/atx-sense-rev1.jpg) | ![ATX Sense board rev 1 rear](images/atx-sense-rev1-rear.jpg) | ![ATX Sense board rev 15.4 — 3D view](images/atx-sense-rev15.4-3d.png) |
 
-Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot, and for testing other ISA cards such as sound, graphics and I/O cards. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules.
+Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot, and for testing other ISA cards such as sound, graphics and I/O cards. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules. The ISA Debug Card is a 6-layer ENIG PCB with filled and capped via-in-pad (POFV) for CSG324 BGA fanout.
 
 The ISA Debug Card and the ATX Sense board each work on their own: use the card alone in an ISA PC (8-bit functions only in an 8-bit slot), or the sense board alone with a 20-pin ATX or AT P8/P9 supply (AT motherboards need an adaptor cable), or link them over Cat6 to share power data, time sync and control.
 
@@ -56,7 +56,8 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 
 **Active bus control**
 - 🔌 16-bit ISA bus mastering: requests the bus via DRQ/DACK, asserts MASTER#, and drives the address, data and command lines itself (for example to test RAM directly)
-- 🧪 Raises IRQ3–7, 9–12, 14, 15 for the emulated serial port, and IRQ6 and DRQ2 for the emulated floppy controller; 🔌 DRQ0, 1, 3, 5–7, IOCHCK# (NMI), 0WS#, REFRESH#, IOCS16#
+- 🔌 Independent ISA interrupt and DMA request lines: each of IRQ3–7, 9, 10–12, 14, 15 and DRQ0–3, 5–7 is driven on its own from the Spartan-6 FPGA (`11 IRQ*_LVL` + `7 DRQ*_LVL`) straight into the `74LVC126` `A` inputs, push-pull or tri-stated, with single FPGA clock latency. `U_SR1`/`U_SR2` are the static output-enable mask of which lines the card owns, so the emulated floppy, serial mouse / UARTs, Sound Blaster DMA + IRQ, SCSI/IDE, and network/storage devices can run at the same time without bus contention
+- 🧪 Raises IRQ3–7, 9–12, 14, 15 for the emulated serial port, and IRQ6 and DRQ2 for the emulated floppy controller; 🔌 IOCHCK# (NMI), 0WS#, REFRESH#, IOCS16#
 - 🧪 Two-way COM port: an emulated 16550 at 3F8h/2F8h/3E8h/2E8h that the PC reads and writes like a real serial port, bridged to a window or TCP port on the host (needs the `card.py` script running on the host)
 - 🧪 Option ROM serving (8 KB, D0000h by default)
 - 📋 Planned: ISA network card emulation (such as NE2000), bridging the vintage PC onto the LAN over the card's Gigabit Ethernet or ESP32-C3 Wi-Fi
@@ -89,6 +90,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 
 **Sound card testing**
 - 🧪 3.5 mm stereo line input into a 24-bit PCM1808 ADC, streamed to the PC and saved as WAV
+- 🔌 3.5 mm stereo line output via a TI `PCM5100A` I²S DAC (up to 32-bit, 384 kHz, ground-referenced 2.1 Vrms line out), sharing `AUD_MCLK`/`AUD_BCK`/`AUD_LRCK` with the PCM1808 ADC and driven by `AUD_DIN` from the Spartan-6 FPGA; supports emulated ISA sound cards (AdLib / OPL2 / OPL3, Sound Blaster / SB16, PC speaker, Covox) and low-latency audio streaming over Gigabit Ethernet or USB
 - ✅ DOS Sound Blaster 16 / ViBRA test (DSP, IRQ, DMA, loopback), tested on a CT4170; the loopback used that card's own input
 
 **Power and protection on the card**
