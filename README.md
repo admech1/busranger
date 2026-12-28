@@ -24,7 +24,7 @@ None of these revisions has been built yet. Features are marked:
 
 | Mark | Meaning |
 |---|---|
-| ✅ | Worked on real hardware (older rev 2.17 card, not yet repeated on rev 18.3) |
+| ✅ | Worked on real hardware (older rev 2.17 card, not yet repeated on rev 18.3). "(rev 2.17)" after a tick is a reminder that the newer card still needs its own check |
 | 🧪 | Written and tested in simulation or on a PC |
 | 🔌 | Wired on the board, no software yet |
 | 📋 | Planned idea, nothing written yet |
@@ -50,7 +50,8 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 ## Capabilities
 
 **Bus capture and analysis**
-- ✅ Port 80h POST codes, live with their meanings and timestamps; 🧪 side-by-side comparison of the last 8 boots, with the time spent on each code and differing codes highlighted; 🧪 two POST ports at once
+- ✅ Port 80h POST codes, live with their meanings and timestamps; ✅ (rev 2.17) side-by-side comparison of the last 8 boots, with the time spent on each code and differing codes highlighted; 🧪 two POST ports at once
+- ✅ (rev 2.17) Logic analyser with address trigger, 8-bit ISA lines only: 8,192 changes per capture at 10 ns steps
 - 🧪 Full 16-bit ISA logic analyser on a Spartan-6 XC6SLX25T: every I/O, memory, DMA and refresh cycle logged at 10 ns steps, with search, address triggers and VCD/CSV export
 - ✅ Bus health: clock speeds, cycle counts, IRQ and DMA activity
 - ✅ Listens to what the PC sends to its own COM1–4 and to debug port E9h (listen-only)
@@ -96,7 +97,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 - ✅ DOS Sound Blaster 16 / ViBRA test (DSP, IRQ, DMA, loopback), tested on a CT4170; the loopback used that card's own input
 
 **Power and protection on the card**
-- ✅ Slot +5, +12, −5, −12 V; 🧪 card 5 V and 3.3 V, Cat6 feed, USB 5 V and slot +5 V current (INA180)
+- ✅ Slot +5, +12, −5, −12 V; ✅ (rev 2.17) card 5 V, card 3.3 V and rear USB 5 V; 🧪 Cat6 feed and slot +5 V current (INA180)
 - 🔌 Hardware circuits, not bench tested: slot +5 V over-voltage cut-off at about 5.5 V, and a 4.38 V monitor that switches the card's supply over when slot power is low
 - Runs from the slot, the Cat6 cable or USB
 
