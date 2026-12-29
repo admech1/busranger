@@ -12,6 +12,10 @@
 |---|---|---|
 | ![ISA Debug Card rev 2 rear](images/isa-debug-card-rev2-rear.jpg) | ![ISA Debug Card rev 21.5 — front of the bare board](images/isa-debug-card-rev21.5-front.png) | ![ISA Debug Card rev 21.5 — rear of the bare board](images/isa-debug-card-rev21.5-rear.png) |
 
+| ISA Debug Card Rev 21.5 (3D view, front) | ISA Debug Card Rev 21.5 (3D view, rear) |
+|---|---|
+| ![ISA Debug Card rev 21.5 — 3D view of the front](images/isa-debug-card-rev21.5-front-3d.png) | ![ISA Debug Card rev 21.5 — 3D view of the rear](images/isa-debug-card-rev21.5-rear-3d.png) |
+
 | ATX Sense Board Rev 1 | ATX Sense Board Rev 1 (rear) | ATX Sense Board Rev 15.4 (3D view) |
 |---|---|---|
 | ![ATX Sense board rev 1](images/atx-sense-rev1.jpg) | ![ATX Sense board rev 1 rear](images/atx-sense-rev1-rear.jpg) | ![ATX Sense board rev 15.4 — 3D view](images/atx-sense-rev15.4-3d.png) |
