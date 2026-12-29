@@ -29,23 +29,25 @@ The rev 21.5 ISA card is now being made and has not been tested yet. The rev 15.
 | 🔌 | Wired on the board, no software yet |
 | 📋 | Planned idea, nothing written yet |
 
-Host software, desktop app 0.12.1 and the Python scripts, is in [software/](software/). It is a work in progress. A ready-to-run Windows demo is in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for how to build it.
+The source of the older desktop app 0.12.1 and the Python scripts are in [software/](software/). The software is a work in progress. The newer desktop app 0.20.2, ready to run on Windows, is in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for how to build 0.12.1.
 
 ## Try the desktop app without hardware
 
-Download `ISA-Sentinel-demo-0.12.1-windows-x64.zip` from [Releases](https://github.com/admech1/busranger/releases/latest), unzip it and start `atxovp.exe`. Leave Source on "Simulated rig", press Connect, then Power ON.
+Download `BUSRANGER-app-0.20.2-windows-x64.zip` from [Releases](https://github.com/admech1/busranger/releases/latest), unzip the whole folder and start `atxovp.exe`. Leave the box at the top left on "Simulated rig", press Connect, then PC on (top right).
 
-You will see simulated supply rails, POST codes with their meanings, the detected BIOS and the text screen of a simulated PC as it boots into DOS. Use the Simulator menu to inject faults. All values and the PC screen are made up. This demo has not been used with a real rev 21.5 card, because the first ones are still being made.
+The simulated PC boots into DOS: its text screen, POST codes with their meanings, the detected BIOS and the supply voltages are shown. Tick what you want to see in the list on the left. Panels can be side by side, in tabs or in their own windows. Floppy and hard disk images can be made from your own files, and BIOS files can be compared. Use the Simulator menu to inject faults.
 
-Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to confirm the first start. To build it yourself, on Windows or Linux, see [software/app/README.md](software/app/README.md).
+This is a test version. Parts marked "(later)" or "not working yet" only show where a feature will be. All measurements and the PC screen are made up. It has not been used with a real rev 21.5 card, because the first ones are still being made.
 
-| Demo main window (Simulated rig) | Simulated PC text screen |
+Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to confirm the first start. The source of 0.20.2 is not published yet. To build the older 0.12.1 yourself, on Windows or Linux, see [software/app/README.md](software/app/README.md).
+
+| Screen, POST codes, power and voltages (Simulated rig) | Screen, keyboard and mouse, floppy and hard disk |
 |---|---|
-| ![Bus Ranger demo main window](images/demo-main-window.png) | ![Simulated PC text screen](images/demo-simulated-screen.png) |
+| ![BUSRANGER app main window](images/app-0.20.2-main-window.png) | ![BUSRANGER app with disks, keyboard and mouse](images/app-0.20.2-use-the-pc.png) |
 
 | Logic analyser |
 |---|
-| ![Bus Ranger logic analyser](images/logic-analyser.png) |
+| ![BUSRANGER app logic analyser](images/app-0.20.2-logic-analyser.png) |
 
 ## Capabilities
 
