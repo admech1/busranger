@@ -207,10 +207,14 @@ CapturePanel::CapturePanel(QWidget *parent) : QWidget(parent, Qt::Window), model
     after_->setRange(0, 1000000);
     after_->setValue(1000);
     after_->setSuffix(tr(" cycles later"));
+    stopTrig_ = new QCheckBox(tr("at trigger in"));
+    stopTrig_->setToolTip(tr("Stops the capture this many cycles after the trigger input goes high. Needs a card with that input, and Line changes on."));
+    connect(stopTrig_, &QCheckBox::toggled, this, [this](bool on) { if (on) lines_->setChecked(true); });
     r2->addWidget(stopOn_);
     r2->addWidget(stopAddr_);
     r2->addWidget(new QLabel(tr("data")));
     r2->addWidget(stopData_);
+    r2->addWidget(stopTrig_);
     r2->addWidget(after_);
     r2->addStretch();
     follow_ = new QCheckBox(tr("Follow"));
@@ -380,6 +384,7 @@ void CapturePanel::begin(const CapEngine::Setup &s)
         store_.clear();
         store_.setFilter(f);
         store_.setStop(stopOn_->isChecked() && !stopAddr_->text().isEmpty(), h, uint32_t(after_->value()));
+        store_.setStopTrig(stopTrig_->isChecked(), uint32_t(after_->value()));
     }
     model_->sync();
     view_->clear();
@@ -440,7 +445,7 @@ void CapturePanel::tick()
     if (engine_.recorded) s << tr("%1 MB recorded").arg(double(engine_.recorded) / 1e6, 0, 'f', 1);
     s << (lost ? tr("%L1 records LOST (marked in the list)").arg(lost) : tr("nothing lost"));
     if (bad) s << tr("%L1 records damaged").arg(bad);
-    if (frozen) s << tr("stopped at the address");
+    if (frozen) s << tr("stopped by the stop condition");
     status_->setText(s.join(" · "));
     if (on && link_ && ++ticks_ % 5 == 0) link_->send(AOP_NODE_ISA, AOP_STREAM_CFG);
     if (!on && was_) {

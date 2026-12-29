@@ -1,4 +1,5 @@
 #include "snooppanel.h"
+#include "trigbox.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -108,6 +109,7 @@ SnoopPanel::SnoopPanel(QWidget *parent) : QWidget(parent)
     });
     connect(romWin_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { refreshRom(); });
     v->addWidget(cfgBox);
+    trig_ = new TrigBox;                              // has a panel of its own; the watches it uses are set here
 
     // ---- views
     auto *split = new QSplitter(Qt::Horizontal);
@@ -192,6 +194,7 @@ void SnoopPanel::setLink(Link *l)
     link_ = l;
     merge_.begin(cov_.count(char(0)) != cov_.size());
     forgetBios();
+    trig_->setLink(l);
     if (l) sendConfig(true);   // have every address sent again: that is what the stored image is checked against
     refreshRom();
 }
@@ -333,7 +336,7 @@ void SnoopPanel::rtcRead()
         if (awaitRtc_) { awaitRtc_ = false; battVerdict_ = tr("RTC BATTERY LOW / ABSENT (time not valid after power-on)"); }
         return;
     }
-    lastRtc_ = QDateTime(d, t, QTimeZone::UTC);
+    lastRtc_ = QDateTime(d, t, Qt::UTC);
     lastRtcHost_ = QDateTime::currentDateTimeUtc();
     if (!awaitRtc_) return;
     awaitRtc_ = false;
@@ -408,6 +411,24 @@ void SnoopPanel::refreshCmos()
     if (has({0x15, 0x16})) info << tr("base memory %1 KB").arg(cmos_[0x15] | (cmos_[0x16] << 8));
     if (has({0x17, 0x18})) info << tr("extended memory %1 KB").arg(cmos_[0x17] | (cmos_[0x18] << 8));
     cmosInfo_->setText(info.join("  |  "));
+}
+
+QByteArray SnoopPanel::romImage(QString *what) const
+{
+    const QString win = QString("%1 0000").arg(romWinShown_, 1, 16).toUpper();
+    int from = 65536, to = -1, known = 0;
+    for (int i = 0; i < cov_.size(); i++) if (cov_[i]) { from = std::min(from, i); to = i; known++; }
+    if (!known) { *what = tr("Nothing has been seen in %1 yet. Switch the ROM snoop on in the Snoop panel, then restart the test PC.").arg(win); return {}; }
+    if (romWinShown_ == 0xF) { from = 0; to = 65535; }
+    else {                                            // an option ROM: from its start, as long as it says
+        if (cov_[0] && cov_[1] && cov_[2] && uchar(rom_[0]) == 0x55 && uchar(rom_[1]) == 0xAA) { from = 0; to = std::min(65535, uchar(rom_[2]) * 512 - 1); }
+        else { from = 0; to = 65535; }
+    }
+    int missing = 0;
+    for (int i = from; i <= to; i++) missing += !cov_[i];
+    if (missing) { *what = tr("Only part of %1 has been seen: %2 of %3 bytes are missing. Restart the test PC a few times with the ROM snoop on.").arg(win).arg(missing).arg(to - from + 1); return {}; }
+    *what = tr("bus %1, %2 KB").arg(win).arg((to - from + 1) / 1024.0);
+    return rom_.mid(from, to - from + 1);
 }
 
 void SnoopPanel::refreshRom()

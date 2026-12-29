@@ -26,6 +26,7 @@ public:
     void setActive(bool on);
     bool active() const { return active_; }
     void setEscToPc(bool on) { escToPc_ = on; }
+    void setLetGoKey(uint8_t usage) { letGo_ = usage; }   // this key ends it (0 = none)
     static uint8_t usageOf(quint32 nativeScan);   // -> HID usage, 0 = unknown
 signals:
     void key(uint8_t usage, bool down);
@@ -36,6 +37,7 @@ protected:
 private:
     friend class RadioPanel;   // self test
     bool active_ = false, escToPc_ = false;
+    uint8_t letGo_ = 0;
     QVector<uint8_t> down_;
 };
 
@@ -46,7 +48,12 @@ public:
     void setLink(Link *l);
     void onFrame(const Frame &f);       // frames from node 3
     static int selfTest();              // ATXOVP_TEST_KBD: key events -> reports, 0 = good
+public slots:
+    void remoteKey(uint8_t usage, bool down);        // keys taken by the Screen panel: always to the keyboard adapter
+    void remoteActive(bool on);
+    void remoteTap(uint8_t mods, uint8_t usage);
 signals:
+    void keyboardState(const QString &text, bool good);
     void chip(const QString &text, const char *state);
 
 private:
@@ -81,4 +88,6 @@ private:
     uint8_t seq_ = 0;
     bool linkOn_ = false;               // reports were sent; an OFF is owed
     int unanswered_ = 0;
+    bool old_ = false;                                // no answer to "find the port out": firmware before that, so AT is sent
+    bool remote_ = false;               // the Screen panel has the keyboard
 };

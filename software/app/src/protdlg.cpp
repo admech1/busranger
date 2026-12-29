@@ -10,6 +10,8 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace {
@@ -26,8 +28,9 @@ ProtectionDialog::ProtectionDialog(QWidget *parent) : QDialog(parent)
     setWindowTitle(tr("Sense board protection"));
     resize(720, 560);
     auto *v = new QVBoxLayout(this);
-    auto *tabs = new QTabWidget;
+    auto *tabs = tabs_ = new QTabWidget;
     tabs->addTab(buildThresholds(), tr("Trip thresholds (OVP / OCP)"));
+    tempTab_ = tabs->addTab(buildTemperature(), tr("Over-temperature"));
     tabs->addTab(buildCrowbar(), tr("Crowbar"));
     tabs->addTab(buildCalibration(), tr("Calibration"));
     v->addWidget(tabs);
@@ -128,6 +131,97 @@ void ProtectionDialog::sendThresholds()
     if (thrKeep_->isEnabled()) t.cmd = thrKeep_->isChecked() ? AOP_THC_KEEP : thrStored_ ? AOP_THC_FORGET : AOP_THC_NONE;
     thrState_->setText(tr("Sent - waiting for the board's read-back..."));
     link_->send(AOP_NODE_SENSE, AOP_THRESHOLDS, &t, sizeof t);
+}
+
+// ---------------------------------------------------------------- over-temperature shutdown (user 2026-12-27)
+void ProtectionDialog::showTemperatures() { tabs_->setCurrentIndex(tempTab_); }
+
+QWidget *ProtectionDialog::buildTemperature()
+{
+    auto *w = new QWidget;
+    auto *v = new QVBoxLayout(w);
+    auto *n = new QLabel(tr("The sense board switches the PC side off when a sensor reaches its limit. It does this by itself, also with this "
+                            "app closed, and does not start the PC again by itself. The limits are kept after a restart.<br><br>"
+                            "A DS18B20 has to be at its limit in two readings in a row (about 2 s with one sensor, up to 6 s with 16). "
+                            "A DS18B20 that stops answering while the PC is on is always shown here as not answering."));
+    n->setWordWrap(true);
+    v->addWidget(n);
+    auto *g = new QGridLayout;
+    tBoard_ = new QDoubleSpinBox;
+    tBoard_->setObjectName("limitBoard");
+    tBoard_->setRange(AOP_TL_BOARD_MIN / 10.0, AOP_TL_BOARD_MAX / 10.0);
+    tBoard_->setValue(AOP_TL_BOARD_MAX / 10.0);
+    tProbe_ = new QDoubleSpinBox;
+    tProbe_->setObjectName("limitProbe");
+    tProbe_->setRange(AOP_TL_PROBE_MIN / 10.0, AOP_TL_PROBE_MAX / 10.0);
+    tProbe_->setValue(AOP_TL_PROBE_DEF / 10.0);
+    for (auto *b : {tBoard_, tProbe_}) { b->setDecimals(1); b->setSingleStep(1); b->setSuffix(" °C"); }
+    tProbeOn_ = new QCheckBox(tr("DS18B20 sensors, each of them"));
+    tProbeOn_->setObjectName("limitProbeOn");
+    tProbeOn_->setChecked(true);
+    tLostOff_ = new QCheckBox(tr("Also switch the PC off when a DS18B20 stops answering"));
+    tLostOff_->setObjectName("limitLostOff");
+    tLostOff_->setToolTip(tr("Not ticked: the PC stays on and the app warns, so a loose wire can't switch it off.\n"
+                             "Ticked: the PC goes off a few seconds after a sensor is lost, and can't be started while a connected sensor gives no reading.\n"
+                             "A sensor that is already missing when the PC starts is not noticed."));
+    tLostOff_->setEnabled(false);   // until the board says that it has the option
+    connect(tProbeOn_, &QCheckBox::toggled, this, [this](bool on) { tProbe_->setEnabled(on); tLostOff_->setEnabled(on && lostKnown_); });
+    g->addWidget(new QLabel(tr("The board's own two sensors (always on)")), 0, 0);
+    g->addWidget(tBoard_, 0, 1);
+    g->addWidget(tProbeOn_, 1, 0);
+    g->addWidget(tProbe_, 1, 1);
+    g->addWidget(tLostOff_, 2, 0, 1, 2);
+    v->addLayout(g);
+    auto *h = new QHBoxLayout;
+    auto *rd = new QPushButton(tr("Read from board"));
+    tSend_ = new QPushButton(tr("Send limits"));
+    tSend_->setObjectName("primary");
+    tSend_->setEnabled(false);   // until the board says that it has the function
+    connect(rd, &QPushButton::clicked, this, [this] {
+        aop_temp_limits_t l{};
+        if (link_) link_->send(AOP_NODE_SENSE, AOP_TEMP_LIMITS, &l, sizeof l);
+    });
+    connect(tSend_, &QPushButton::clicked, this, &ProtectionDialog::sendLimits);
+    h->addWidget(rd);
+    h->addWidget(tSend_);
+    h->addStretch(1);
+    v->addLayout(h);
+    tState_ = new QLabel(tr("No answer from the board yet. This needs sense firmware 0.6.0 or newer; older firmware has a fixed limit of 95 °C on its own sensors."));
+    tState_->setWordWrap(true);
+    v->addWidget(tState_);
+    v->addStretch(1);
+    return w;
+}
+
+void ProtectionDialog::sendLimits()
+{
+    if (!link_) { tState_->setText(tr("Not connected.")); return; }
+    aop_temp_limits_t l{};
+    l.cmd = 1;
+    l.board_c10 = int16_t(std::lround(tBoard_->value() * 10));
+    l.probe_c10 = tProbeOn_->isChecked() ? int16_t(std::lround(tProbe_->value() * 10)) : int16_t(AOP_TEMP_NONE);
+    if (lostKnown_) l.options = uint16_t(AOP_TLO_SET | (tLostOff_->isChecked() ? AOP_TLO_LOST_OFF : 0));
+    if (lostKnown_ && lostNow_ && tProbeOn_->isChecked() && tLostOff_->isChecked() &&
+        QMessageBox::question(this, tr("Over-temperature"), tr("A DS18B20 is not answering now. If the PC is on, it will be switched off at once.\n\nSend it?")) != QMessageBox::Yes)
+        return;
+    if ((hottest_[0] >= l.board_c10 || (tProbeOn_->isChecked() && hottest_[1] >= l.probe_c10)) &&
+        QMessageBox::question(this, tr("Over-temperature"), tr("A sensor is already at or above this limit. If the PC is on, it will be switched off at once.\n\nSend it?")) != QMessageBox::Yes)
+        return;
+    tState_->setText(tr("Sent - waiting for the board's read-back..."));
+    link_->send(AOP_NODE_SENSE, AOP_TEMP_LIMITS, &l, sizeof l);
+}
+
+QString ProtectionDialog::limitText(const aop_temp_limits_t &l)
+{
+    QString s = tr("Shutdown at: board %1 °C, DS18B20 %2").arg(l.board_c10 / 10.0, 0, 'f', 1)
+                    .arg(l.probe_c10 == AOP_TEMP_NONE ? tr("OFF") : tr("%1 °C").arg(l.probe_c10 / 10.0, 0, 'f', 1));
+    const QString red = "<br><b style='color:#FF6060'>%1</b>";
+    if (l.probe_c10 != AOP_TEMP_NONE && (l.options & AOP_TLO_LOST_OFF)) s += "<br>" + tr("Also when a DS18B20 stops answering");
+    if (l.state & AOP_TLS_PENDING) s += "<br>" + tr("In use now, stored when the PC side goes off");
+    if (l.state & AOP_TLS_FAILED) s += red.arg(tr("Not stored (flash error): only until the next restart"));
+    if (l.state & AOP_TLS_BAD) s += red.arg(tr("STORED LIMITS LOST: DEFAULTS IN USE"));
+    if (l.state & AOP_TLS_REFUSED) s += red.arg(tr("The board refused the new limits: out of range"));
+    return s;
 }
 
 QWidget *ProtectionDialog::buildCrowbar()
@@ -264,6 +358,8 @@ void ProtectionDialog::readAll()
     link_->send(AOP_NODE_SENSE, AOP_THRESHOLDS, &t, sizeof t);
     aop_crowbar_cfg_t c{};
     link_->send(AOP_NODE_SENSE, AOP_CROWBAR_CFG, &c, sizeof c);
+    aop_temp_limits_t l{};
+    link_->send(AOP_NODE_SENSE, AOP_TEMP_LIMITS, &l, sizeof l);
     sendCal(0);
 }
 
@@ -290,6 +386,34 @@ void ProtectionDialog::onFrame(const Frame &f)
         thrKeep_->setEnabled(state >= 0);
         thrKeep_->setChecked(state >= 0 && (state & (AOP_THS_KEEP | AOP_THS_BAD)));
         thrState_->setText(tr("Board now: %1").arg(s.join("   ")) + "<br>" + keepText(state));
+    } else if (f.hdr.type == AOP_TEMP_LIMITS && f.payload.size() >= int(sizeof(aop_temp_limits_t))) {
+        aop_temp_limits_t l;
+        std::memcpy(&l, f.payload.constData(), sizeof l);
+        if (!(l.state & AOP_TLS_VALID)) return;
+        tSend_->setEnabled(true);
+        tBoard_->setValue(l.board_c10 / 10.0);
+        lostKnown_ = l.state & AOP_TLS_OPTIONS;
+        tProbeOn_->setChecked(l.probe_c10 != AOP_TEMP_NONE);
+        tLostOff_->setEnabled(lostKnown_ && tProbeOn_->isChecked());
+        tLostOff_->setChecked(l.options & AOP_TLO_LOST_OFF);
+        if (l.probe_c10 != AOP_TEMP_NONE) tProbe_->setValue(l.probe_c10 / 10.0);
+        tState_->setText(limitText(l) + (l.state & AOP_TLS_STORED ? "<br>" + tr("Stored: used again after a restart") : QString()) +
+                         (lostKnown_ ? QString() : "<br>" + tr("Switching off when a DS18B20 stops answering needs sense firmware 0.6.1 or newer.")));
+    } else if (f.hdr.type == AOP_TEMP_SENSORS && f.payload.size() >= int(sizeof(aop_temp_sensors_t))) {
+        aop_temp_sensors_t h;
+        std::memcpy(&h, f.payload.constData(), sizeof h);
+        hottest_[1] = AOP_TEMP_NONE;
+        lostNow_ = false;
+        for (int i = 0; i < h.count && f.payload.size() >= int(sizeof h + (i + 1) * sizeof(aop_temp_sensor_t)); i++) {
+            aop_temp_sensor_t s;
+            std::memcpy(&s, f.payload.constData() + sizeof h + i * sizeof s, sizeof s);
+            hottest_[1] = std::max(hottest_[1], int(s.c10));
+            lostNow_ |= (s.flags & AOP_TSF_LOST) != 0;
+        }
+    } else if (f.hdr.type == AOP_SENSE_STATUS && f.payload.size() >= int(sizeof(aop_sense_status_t))) {
+        aop_sense_status_t s;
+        std::memcpy(&s, f.payload.constData(), sizeof s);
+        hottest_[0] = std::max(int(s.temp_c10[0]), int(s.temp_c10[1]));
     } else if (f.hdr.type == AOP_CROWBAR_CFG && f.payload.size() >= int(sizeof(aop_crowbar_cfg_t))) {
         aop_crowbar_cfg_t c;
         std::memcpy(&c, f.payload.constData(), sizeof c);

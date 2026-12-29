@@ -85,6 +85,16 @@ on the wire: COBS(raw frame) followed by 0x00
 | 0x0126 | DISK_DATA | host->ISA | aop_disk_data_t + 512 bytes, one frame per sector |
 | 0x0127 | DISK_WRITE | ISA->host | aop_disk_data_t + 512 bytes written by the PC |
 | 0x0128 | DISK_DONE | host->ISA | aop_disk_data_t: the sector is stored, or not |
+| 0x012B | HDD_MOUNT | host->ISA | aop_hdd_mount_t: image of the hard disk in or out; empty = only ask |
+| 0x012C | HDD_STATUS | ISA->host | aop_hdd_status_t, answer to HDD_MOUNT |
+| 0x012D | HDD_READ | ISA->host | aop_hdd_read_t: up to 64 sectors wanted; repeated every 300 ms, given up after 1.5 s |
+| 0x012E | HDD_DATA | host->ISA | aop_hdd_data_t + 512 bytes, one frame per sector |
+| 0x012F | HDD_WRITE | ISA->host | aop_hdd_data_t + 512 bytes written by the PC |
+| 0x0130 | HDD_DONE | host->ISA | aop_hdd_data_t: the sector is stored, or not |
+| 0x0131 | MOUSE | host->ISA | aop_mouse_t: movement and buttons for the serial mouse; no answer |
+| 0x0132 | SLOT_SAVE | host->ISA | u8: 1 = switch the present SLOT_CFG on with every start of the card, 0 = no longer |
+| 0x0129 | TRIG_CFG | host->ISA | fw-isa 0.1.27: aop_trig_cfg_t, trigger out sources (POST code, I/O matcher, trigger in), pulse length, test pulse, clock reports; empty = only ask |
+| 0x012A | TRIG_STATUS | ISA->host | aop_trig_status_t: levels of trigger in, probe and trigger out, measured clock |
 | 0x0106 | SLOT_RAILS | ISA->host | RP ADC: +5, +12, -5, -12, card 5 V, 3V3, 5VSB, rear USB VBUS (not the WeAct module USB) in mV |
 | 0x0107 | FPGA_STATUS | ISA->host/SENSE | config state, bitstream slot/version, X16 present |
 | 0x0110-0x0113 | CAPTURE arm/status/data/abort | host<->ISA | triggered bus capture into RP RAM (SRAM or PSRAM) |
@@ -107,8 +117,12 @@ on the wire: COBS(raw frame) followed by 0x00
 | 0x0211 | SEQUENCE_STATUS | SENSE->host | step, running / completed / aborted / refused, reason and value |
 | 0x0212 | LOAD_TEST_CMD | host->SENSE | rev 15: pulsed PSU load test, rail mask + ARMED flag; needs the ARM switch closed and the PC off |
 | 0x0213 | LOAD_TEST_RESULT | SENSE->host | per rail: status, volts before / lowest under load, calculated load current and source resistance, 1 ms samples |
+| 0x0214 | TEMP_SENSORS | SENSE->host | fw-sense 0.6.0: every DS18B20 found on the 1-Wire header (ID, 0.1 C, lost / over limit), bus status, limits in use. After each round, or on an empty request |
+| 0x0215 | TEMP_LIMITS | host<->SENSE | fw-sense 0.6.0: over-temperature shutdown limits for the board's own sensors and the DS18B20s; kept over a restart. 0.6.1: option to switch off when a DS18B20 stops answering |
 | 0x0300 | ISA_READY ("FPGA running") | ISA->SENSE (+host) | `aop_isa_ready_t`. Sent when slot +5 V is sensed and the FPGA is configured (ready 1), on failure (ready 0 + code) and when slot 5 V goes (ready 0, FPGA cleared). Releases the PG hold (with the 100 ms rule). Decision 29. |
 | 0x0301 | ISA_RESET_REQ | host/ISA->ISA | pulse RST_PULL (GP7) for N ms |
+| 0x0303 | ISA_PWR_BTN | host->ISA | fw-isa 0.1.27: aop_isa_pwr_btn_t, press the PC's power button for 50 to 10000 ms (0 = let go). The card lets go by itself |
+| 0x0304 | ISA_PWR_STATUS | ISA->host | aop_isa_pwr_status_t: pressed or not, or why it was refused; sent again when the button is let go |
 | 0x0302 | LINK_HEARTBEAT | ISA<->SENSE | 10 Hz; drives the RJ45 link LED (GP1); loss logged |
 | 0x0500 | WIFI_SCAN | host->RADIO | aop_wifi_scan_t (empty = defaults): start one Wi-Fi scan |
 | 0x0501 | WIFI_AP | RADIO->host | aop_wifi_ap_t: one network (RSSI, channel, auth, BSSID, SSID) |
@@ -116,7 +130,7 @@ on the wire: COBS(raw frame) followed by 0x00
 | 0x0503 | WIFI_STATUS | host<->RADIO | empty request; answer aop_wifi_status_t (off / scanning / keyboard link, channel, uptime) |
 | 0x0510 | KBD_REPORT | host->RADIO->KBD | aop_kbd_report_t: whole key state (HID usages), scan code set, mode adapter / test |
 | 0x0511 | KBD_STATUS | RADIO->host | aop_kbd_status_t: delivered or not, adapter MAC / RSSI, lock LEDs, the scan code bytes |
-| 0x0512 | KBD_HELLO | KBD->broadcast | adapter present (ESP-NOW only): firmware, lock LEDs |
+| 0x0512 | KBD_HELLO | KBD->broadcast | adapter present (ESP-NOW only): firmware, lock LEDs, who is the keyboard, XT or AT |
 | 0x0600 | ROMEMU_CMD | host->BIOS | aop_romemu_cmd_t: status, settings, arm, disarm, dump, save, load |
 | 0x0601 | ROMEMU_STATUS | BIOS->host | aop_romemu_status_t: answer to every command, and to data or reads it cannot use |
 | 0x0602 | ROMEMU_DATA | host<->BIOS | offset u32 + up to 1008 image bytes; answered with ACK |
@@ -172,7 +186,7 @@ with STREAM_CFG (section 5). Checked in simulation only. PC side: `tools/rev15/i
 
 ### 7.1 Records
 Tags 1-3 as in 6.1. The 96 lines are those of 6.2 except: 88 = 0 while the card itself drives the data bus (slot devices, design version 4; always 1 before), 90 / 91 = speaker lines A / B
-(off in the default mask), 92-95 = 0.
+(off in the default mask), 92 / 93 / 94 = trigger in / probe / trigger out (design version 5 on boards with these headers, otherwise 0), 95 = 0.
 
 | Tag | Name | w1 | w2 | w3 |
 |---|---|---|---|---|

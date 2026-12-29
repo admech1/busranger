@@ -26,11 +26,15 @@ class BoardTest;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    void autoStart();                                 // last disks back in, connect to the card
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
     // Headless test run (ATXOVP_TEST_SCRIPT): connects the current source, runs the script, prints the log and quits
     // with exit code 0 = all runs passed, 1 = a run failed, 2 = script error.
     void runTestHeadless(const QString &file, int runs);
+
+protected:
+    void closeEvent(QCloseEvent *e) override;
 
 private:
     QWidget *buildPostPanel();
@@ -50,6 +54,10 @@ private:
     void sendPower(int cmd);
     void sendRails();
     void estop();
+    void warmReset();
+    void updateFirmware();
+    void fullScreen();
+    bool fsOwn_ = false, fsOpen_ = true;
     void log(const QString &type, const QString &text);
     double toSense(uint8_t node, uint64_t ts_us) const;
     void loadDecodeTable();
@@ -73,6 +81,11 @@ private:
     QTimer overrideTimer_;
     QLabel *overrideLbl_ = nullptr;
     void setTemps(int16_t fet, int16_t shunt);
+    void onTempSensors(const Frame &f);     // DS18B20 on the 1-Wire header
+    void openProtection(bool temperatures);
+    QLabel *probeLbl_ = nullptr;
+    class QScrollArea *probeArea_ = nullptr;
+    QByteArray lastProbes_;
     void startRun();
     void showPostLibrary();                                  // R54
     void useLibrary(const struct PostRef &r, bool remember);
@@ -95,7 +108,6 @@ private:
     void simPostTable(bool on);   // the simulated BIOS has its own code meanings
     QMap<int, QString> savedDecode_;
     QString savedDecodeName_, savedLibBase_;
-    bool simScreenShown_ = false;
     class ScreenPanel *screen_ = nullptr;      // R9: live text screen (monitor v10)
     class PostLibraryDialog *postLib_ = nullptr;
     QString postLibBase_;
@@ -122,8 +134,13 @@ private:
     void onVitals(const aop_bus_vitals_t &v);
     void onPowerState(const aop_power_state_t &s);
 public:
+    static QString probeText(const QByteArray &payload, double amber);   // sensors, bus trouble and limits as rich text
     static QStringList senseWarnings(const aop_sense_status_t &st);   // rev 15 parts and flags -> status line
 private:
+    void pressPowerButton(int ms);
+    void onPwrStatus(const aop_isa_pwr_status_t &s);
+    int isaHwRev_ = 0;
+    bool leadMoved_ = false, pwrAnswered_ = true;   // Rev 2.17: the reset lead sits on the power header (until the card restarts)
     void onTiming(const aop_powerup_timing_t &tm);
     void onDeviceInfo(const aop_device_info_t &d);
     void onLinkStats(uint8_t node, const aop_link_stats_t &ls);
@@ -147,6 +164,29 @@ private:
     QTimer armTimer_;
     quint64 framesSeen_ = 0, framesLastSec_ = 0;
     QHash<uint8_t, QString> nodePort_;
+
+    // the features as panels
+    class Workspace *ws_ = nullptr;
+    class DiskServer *disks_ = nullptr;
+    class FloppyPanel *floppy_ = nullptr;
+    class FloppyDebug *floppyDebug_ = nullptr;
+    class HddServer *hddSrv_ = nullptr;
+    class Lamp *lampHdd_ = nullptr;
+    class SlotCom *com_ = nullptr;
+    class MouseCapture *mouse_ = nullptr;
+    class StartUp *startUp_ = nullptr;
+    class RomEmu *romEmu_ = nullptr;
+    class BiosTools *bios_ = nullptr;
+    class VideoBios *vbios_ = nullptr;
+    class ConnPanel *conn_ = nullptr;
+    class NetPanel *net_ = nullptr;
+    class InputPanel *input_ = nullptr;
+    class HddPanel *hdd_ = nullptr;
+    QWidget *graphs_ = nullptr, *bus_ = nullptr, *machines_ = nullptr, *devices_ = nullptr;
+    class Lamp *lampKeys_ = nullptr, *lampDisk_[2] = {};
+    QLabel *pcState_ = nullptr;
+    QList<QAction *> quickSense_;
+    QAction *quickIsa_ = nullptr;
 
     // toolbar / status
     QComboBox *source_ = nullptr, *machine_ = nullptr, *rate_ = nullptr;

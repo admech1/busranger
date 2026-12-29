@@ -82,6 +82,16 @@ enum aop_type {
     AOP_DISK_DATA         = 0x0126,
     AOP_DISK_WRITE        = 0x0127,
     AOP_DISK_DONE         = 0x0128,
+    AOP_TRIG_CFG          = 0x0129,
+    AOP_TRIG_STATUS       = 0x012A,
+    AOP_HDD_MOUNT         = 0x012B,
+    AOP_HDD_STATUS        = 0x012C,
+    AOP_HDD_READ          = 0x012D,
+    AOP_HDD_DATA          = 0x012E,
+    AOP_HDD_WRITE         = 0x012F,
+    AOP_HDD_DONE          = 0x0130,
+    AOP_MOUSE             = 0x0131,
+    AOP_SLOT_SAVE         = 0x0132,
     /* sense board */
     AOP_RAIL_SAMPLES      = 0x0200,
     AOP_POWER_STATE       = 0x0201,
@@ -103,6 +113,8 @@ enum aop_type {
     AOP_SEQUENCE_STATUS   = 0x0211,
     AOP_LOAD_TEST_CMD     = 0x0212,
     AOP_LOAD_TEST_RESULT  = 0x0213,
+    AOP_TEMP_SENSORS      = 0x0214,
+    AOP_TEMP_LIMITS       = 0x0215,
     /* BIOS ROM emulator (rev 15) */
     AOP_ROMEMU_CMD        = 0x0600,
     AOP_ROMEMU_STATUS     = 0x0601,
@@ -117,6 +129,8 @@ enum aop_type {
     AOP_ISA_READY         = 0x0300,
     AOP_ISA_RESET_REQ     = 0x0301,
     AOP_LINK_HEARTBEAT    = 0x0302,
+    AOP_ISA_PWR_BTN       = 0x0303,
+    AOP_ISA_PWR_STATUS    = 0x0304,
     /* hardware test (docs/hardware-test) */
     AOP_TEST_CMD          = 0x0400,
     AOP_TEST_RESULT       = 0x0401,
@@ -411,10 +425,61 @@ typedef struct {
     uint8_t  flags;           /* AOP_SSF_*; 0 from older firmware */
 } aop_sense_status_t;
 
+/* TEMP_LIMITS (fw-sense 0.6.0): over-temperature shutdown. At or above a limit the sense board switches the PC side off by
+ * itself, also without an app. host->SENSE: cmd 1 = set both, cmd 0 = read. Answer: the limits in use. They are kept over a
+ * restart; with the PC side on they are used at once and stored when it is off. */
+#define AOP_TL_BOARD_MIN  400     /* 0.1 C, the board's own two sensors; can be lowered, not switched off */
+#define AOP_TL_BOARD_MAX  950     /* default */
+#define AOP_TL_PROBE_MIN  300     /* DS18B20 sensors; AOP_TEMP_NONE = no shutdown */
+#define AOP_TL_PROBE_MAX  1200
+#define AOP_TL_PROBE_DEF  850
+#define AOP_TLS_VALID     0x80u
+#define AOP_TLS_STORED    0x01u   /* the limits in use are stored */
+#define AOP_TLS_PENDING   0x02u   /* will be stored when the PC side is off */
+#define AOP_TLS_FAILED    0x04u   /* flash error: only until the next restart */
+#define AOP_TLS_BAD       0x08u   /* the stored limits were damaged: defaults in use */
+#define AOP_TLS_REFUSED   0x10u   /* this request was out of range: nothing changed */
+#define AOP_TLS_OPTIONS   0x20u   /* the firmware knows the options (0.6.1) */
+#define AOP_TLO_LOST_OFF  0x0001u /* a DS18B20 that stops answering switches the PC side off, unless the DS18B20 shutdown is off.
+                                     Trip cause 10 with value AOP_TEMP_NONE */
+#define AOP_TLO_SET       0x8000u /* in a request: use its options. Without it they stay as they are (older apps) */
+typedef struct { uint8_t cmd; uint8_t state; int16_t board_c10; int16_t probe_c10; uint16_t options; /* AOP_TLO_* */ } aop_temp_limits_t;
+
+/* TEMP_SENSORS (fw-sense 0.6.0): DS18B20 sensors on the 1-Wire header, after every round (1 s with one, about 3 s with 16).
+ * Found by themselves, sorted by ID; they can be added and removed at any time. Empty request = send it now. */
+#define AOP_TEMP_SENSORS_MAX 16
+#define AOP_TS_NOPOWER    0x01u   /* board not powered by a supply: neither is the header */
+#define AOP_TS_LINE_LOW   0x02u   /* data line stuck low */
+#define AOP_TS_MORE       0x04u   /* more than AOP_TEMP_SENSORS_MAX */
+#define AOP_TS_PARASITE   0x08u   /* a sensor has no supply on its 3V3 pin */
+#define AOP_TS_ERRORS     0x10u   /* disturbed answers in this round */
+#define AOP_TSF_LOST      0x01u   /* was there, does not answer now (c10 = AOP_TEMP_NONE) */
+#define AOP_TSF_OVER      0x02u   /* at or above the limit */
+typedef struct { uint8_t rom[8]; /* family code first, check sum last */ int16_t c10; uint8_t flags; uint8_t reserved; } aop_temp_sensor_t;
+typedef struct {
+    uint64_t ts_us;
+    uint8_t  status;          /* AOP_TS_* */
+    uint8_t  count;
+    uint8_t  others;          /* 1-Wire devices that are not temperature sensors of this kind */
+    uint8_t  reserved;
+    aop_temp_limits_t lim;    /* the limits in use */
+} aop_temp_sensors_t;         /* + count x aop_temp_sensor_t */
+
 /* ISA_READY (ISA -> sense, copy to host): the FPGA power policy result (decision 29).
  * ready 1 = FPGA configured and running -> sense board may release reset / PG. ready 0 = not running (code = FPGA
  * configure error, 0 = slot +5 V gone and FPGA cleared to low power). */
 typedef struct { uint8_t ready; uint8_t code; uint16_t reserved; uint32_t config_ms; } aop_isa_ready_t;
+
+/* ISA_PWR_BTN (host -> ISA, fw-isa 0.1.27): press the PC's front-panel power button for ms milliseconds (AOP_PB_MIN_MS to AOP_PB_MAX_MS;
+ * 0 = let go now). The card lets go by itself after that time. Rev 5 and later have an output for it. Rev 2.17 has only the reset output:
+ * AOP_PBF_LEAD_MOVED says that its lead now sits on the motherboard's POWER header; until the card restarts it then never pulls that output for
+ * a reset. Answered with ISA_PWR_STATUS, which is sent once more when the button is let go. */
+#define AOP_PB_MIN_MS 50u
+#define AOP_PB_MAX_MS 10000u
+#define AOP_PBF_LEAD_MOVED 0x01u
+typedef struct { uint16_t ms; uint8_t flags; uint8_t reserved; } aop_isa_pwr_btn_t;
+enum aop_pwr_btn_err { AOP_PBE_OK = 0, AOP_PBE_RANGE, AOP_PBE_BUSY /* still pressed */, AOP_PBE_NO_OUTPUT /* Rev 2.17 without the flag */ };
+typedef struct { uint8_t pressed, err; uint16_t ms; } aop_isa_pwr_status_t;
 
 /* ---- hardware test (ISA Rev 2.17 test plan) ---- */
 enum aop_test_id {
@@ -449,8 +514,10 @@ enum aop_test_id {
     /* ---- rev 15 (hw_rev 15) only ---- */
     AOP_T_ETH_PHY,          /* v[0] PHY ID (001CC916 expected), v[1] PHYSR, v[2] link state (STREAM_STATUS.net), v[3] / v[4] good / bad
                                frames received, v[5] receive clock kHz, v[6] PHY CLKOUT kHz, v[7] receive clock phase step */
-    AOP_T_ETH_TRIM          /* sweep the receive clock phase while the PC sends (tools/rev15/card.py trim), arg16 = ms per step:
+    AOP_T_ETH_TRIM,         /* sweep the receive clock phase while the PC sends (tools/rev15/card.py trim), arg16 = ms per step:
                                v[0] first and v[1] last good step, v[2] step chosen, v[3] steps tried */
+    AOP_T_MEMORY            /* U_RAM through the FPGA (a design with the graphics card, switched off): 32 KB of test pattern written and read back, the slot is not
+                               driven. v[0] aop_gfx_err, v[1] bytes the FPGA took, v[2] / v[3] PSRAM of RP1's module: found, KB of capture memory, v[4] design version */
 };
 typedef struct { uint8_t test; uint8_t arg8; uint16_t arg16; uint32_t arg32; } aop_test_cmd_t;
 typedef struct { uint8_t test; uint8_t pass; uint16_t reserved; int32_t v[8]; } aop_test_result_t;
@@ -512,6 +579,32 @@ typedef struct {
     uint16_t reserved;
 } aop_io_watch_cfg_t;               /* fw 0.1.21 also accepts the 26-byte form without rom_lmask/lval */
 typedef struct { uint64_t ts_us; uint16_t addr; uint8_t data; uint8_t flags; /* b0 read, b2:1 matcher */ } aop_io_watch_t;
+
+/* ---- trigger in / out, 5 V probe, clock in (fw-isa 0.1.27) ----
+ * Needs a board with these headers (TO CHECK: rev 21), or Rev 2.17 with monitor design v11, where J_X16 stands in, 3.3 V ONLY:
+ * pin 1 clock in, 2 trigger in, 3 probe, 4 trigger out. TRIG_CFG host->ISA (empty = only ask); answered with TRIG_STATUS, which also comes about
+ * once a second while AOP_TRF_REPORT is set. The I/O matchers and POST ports are those of IO_WATCH_CFG. */
+#define AOP_TRS_POST_ANY   0x01u
+#define AOP_TRS_POST_VALUE 0x02u  /* POST code equal to post_value */
+#define AOP_TRS_IO(k)      (0x04u << (k))   /* I/O matcher k = 0-3 */
+#define AOP_TRS_TRIG_IN    0x40u  /* trigger in rises */
+#define AOP_TRS_INVERT     0x80u  /* output idles high */
+#define AOP_TRF_OUTPUT     0x01u  /* output on (Rev 2.17: the pin is released otherwise; other boards: the output stays idle) */
+#define AOP_TRF_REPORT     0x02u
+#define AOP_TRF_FIRE       0x04u  /* one test pulse now */
+typedef struct { uint8_t sources, post_value; uint16_t len_us; uint8_t flags, reserved[3]; } aop_trig_cfg_t;
+#define AOP_TRL_TRIG_IN    0x01u  /* levels now */
+#define AOP_TRL_PROBE      0x02u
+#define AOP_TRL_TRIG_OUT   0x04u
+#define AOP_TRL_PULSING    0x08u  /* the probe changed in the last second */
+#define AOP_TRL_CLOCK      0x10u  /* clk_hz is a measurement */
+typedef struct {
+    uint8_t  supported;       /* 0 = this board or FPGA design has no trigger */
+    uint8_t  levels;          /* AOP_TRL_* */
+    uint16_t reserved;
+    uint32_t clk_hz;          /* 0 = no clock; counted over one second */
+    aop_trig_cfg_t cfg;       /* in use */
+} aop_trig_status_t;
 typedef struct { uint8_t window; uint8_t count; uint16_t reserved; /* + count x {addr lo, addr hi, data} */ } aop_rom_hdr_t;
 
 /* ---- screen mirror (R9, monitor v10): text video memory rebuilt from the writes on the bus ----
@@ -581,18 +674,20 @@ typedef struct {
  * unanswered request, and gives up after AOP_DISK_TIMEOUT_MS. */
 #define AOP_DISK_TIMEOUT_MS 1500u
 #define AOP_SLOT_ROM_SIZE   8192u
-enum aop_slot_dev { AOP_SD_COM = 1, AOP_SD_FLOPPY = 2, AOP_SD_ROM = 4 };
+enum aop_slot_dev { AOP_SD_COM = 1, AOP_SD_FLOPPY = 2, AOP_SD_ROM = 4, AOP_SD_HDD = 8 /* hard disk with its own option ROM; not together with AOP_SD_ROM */ };
 enum aop_slot_opt { AOP_SO_DIR3F7 = 1 /* also answer reads of 3F7 (disk change). Off if an old hard disk card answers there too */,
-                    AOP_SO_FDC370 = 2 /* floppy controller at 370 instead of 3F0 */, AOP_SO_FASTDMA = 4 /* 2 us per byte instead of 15 */ };
+                    AOP_SO_FDC370 = 2 /* floppy controller at 370 instead of 3F0 */, AOP_SO_FASTDMA = 4 /* 2 us per byte instead of 15 */,
+                    AOP_SO_MOUSE = 8 /* the serial port is a Microsoft mouse, moved with MOUSE; SLOT_COM does nothing then */ };
 typedef struct {
     uint8_t  devices, options;               /* enum aop_slot_dev, aop_slot_opt */
     uint8_t  com_port;                       /* 0 = 3F8, 1 = 2F8, 2 = 3E8, 3 = 2E8 */
     uint8_t  com_irq, fdc_irq;               /* 3-7, 9 or 10-12, 14, 15; 0 = none. Not both in one of these two groups (they share a level) */
-    uint8_t  reserved;
-    uint16_t rom_seg;                        /* C800-EE00 in steps of 200 (8 KB) */
+    uint8_t  hdd_port;                       /* hard disk mailbox, 4 ports: 0 = 300, 1 = 320, 2 = 340, 3 = 360 */
+    uint16_t rom_seg;                        /* C800-EE00 in steps of 200 (8 KB); with the hard disk 0 = C800 */
 } aop_slot_cfg_t;
 enum aop_slot_err { AOP_SE_OK = 0, AOP_SE_NO_DESIGN /* PC off, FPGA not loaded or an older design */, AOP_SE_BAD, AOP_SE_IRQ /* both in one group */,
-                    AOP_SE_ROM /* no valid ROM image loaded */, AOP_SE_DRIVE /* slot drive refused */ };
+                    AOP_SE_ROM /* no valid ROM image loaded */, AOP_SE_DRIVE /* slot drive refused */,
+                    AOP_SE_OLD /* this FPGA design has no hard disk: version 7 needed */ };
 typedef struct {
     uint8_t  err;
     uint8_t  running;                        /* 1 = the card drives the slot when it is addressed */
@@ -606,10 +701,43 @@ typedef struct {
 /* SLOT_COM both ways: aop_slot_com_t + bytes. ISA->host: room = bytes the card can take now.
  * The card answers every host frame (same seq); the host sends the next one only after that answer and never more bytes than its room. */
 typedef struct { uint16_t room; } aop_slot_com_t;
+/* MOUSE (host -> ISA, no answer): movement since the last one, right and down are positive. The card adds up what the PC has not fetched yet.
+ * It works once a mouse driver runs in the PC: com_lines b0 and b1 in SLOT_STATUS are then both 1. */
+typedef struct { int16_t dx, dy; uint8_t buttons /* b0 left, b1 right */, reserved[3]; } aop_mouse_t;
+/* SLOT_CFG: a device whose own settings stay the same goes on without a break when another one is changed. Refused settings change nothing:
+ * err is set, and running and cfg show what is still on. */
+/* SLOT_SAVE {on u8}, answered with SLOT_STATUS: 1 = keep the present SLOT_CFG in the card and switch it on with every start, 0 = forget it.
+ * With a hard disk in it, the PC then waits at its start up to 20 s for the host to mount the image (a key skips that). */
 enum aop_disk_flags { AOP_DF_PRESENT = 1, AOP_DF_READONLY = 2, AOP_DF_40IN80 = 4 /* 40-track disk in an 80-track (1.2 MB) drive */ };
 typedef struct { uint8_t unit /* 0, 1 */, flags, cyls, heads, spt, reserved; } aop_disk_mount_t;
 typedef struct { uint8_t unit, count; uint16_t lba; } aop_disk_read_t;
 typedef struct { uint8_t unit, status /* 0 = good, then 512 bytes follow */; uint16_t lba; } aop_disk_data_t;   /* DISK_DATA, DISK_WRITE and DISK_DONE */
+
+/* ---- hard disk of the slot devices (FPGA design version 7 on) ----
+ * The PC sees it through the card's option ROM as a BIOS drive (INT 13h). The image stays on the host, as with the floppies.
+ * HDD_MOUNT (empty = only ask) is answered with HDD_STATUS (same seq). The card asks with HDD_READ (answer: one HDD_DATA per sector, any order) and hands
+ * over written sectors with HDD_WRITE (answer: HDD_DONE each, sent only when the sector is safe with the host). It repeats an unanswered request every
+ * 300 ms and gives up after AOP_DISK_TIMEOUT_MS. The PC's write ends only after every HDD_DONE.
+ * DOS keeps parts of the disk in memory: never change or swap an image while in_use is 1. */
+enum aop_hdd_flags { AOP_HF_PRESENT = 1, AOP_HF_READONLY = 2, AOP_HF_BEHIND = 4 /* after the PC's own hard disks; without it the disk is C: and the others move up */,
+                     AOP_HF_FORCE = 8 /* swap even if in use */ };
+enum aop_hdd_err { AOP_HE_OK = 0, AOP_HE_BAD /* size or geometry not possible */, AOP_HE_IN_USE /* another image is in use by the PC */ };
+typedef struct {
+    uint8_t  flags, heads, spt, reserved;    /* 1-255 heads, 1-63 sectors per track */
+    uint16_t cyls, reserved2;                /* 1-1024 */
+    uint32_t sectors;                        /* size of the image; at least cyls * heads * spt, which is what the PC sees of it */
+    uint32_t id;                             /* any number that stands for this image: the same one may be mounted again while in use (host program restarted) */
+} aop_hdd_mount_t;
+typedef struct {
+    uint8_t  err, running;                   /* running: the mailbox and the option ROM answer in the slot (SLOT_CFG) */
+    uint8_t  in_use;                         /* the PC has read or written since it started */
+    uint8_t  busy;                           /* a command is going on now: activity light */
+    aop_hdd_mount_t disk;
+    uint32_t reads, writes, errors;          /* sectors since the start of the card; commands that ended in an error */
+    uint32_t last_lba;
+} aop_hdd_status_t;
+typedef struct { uint32_t lba; uint16_t count, reserved; } aop_hdd_read_t;
+typedef struct { uint32_t lba; uint8_t status /* 0 = good */, reserved[3]; } aop_hdd_data_t;    /* HDD_DATA and HDD_WRITE: then 512 bytes; HDD_DONE */
 
 /* ---- BIOS ROM emulator (rev 15, node BIOS) ----
  * Every ROMEMU_CMD, ROMEMU_DATA (host -> emulator: image bytes) and an unusable ROMEMU_READ is answered with ROMEMU_STATUS (same seq).
@@ -734,7 +862,7 @@ enum aop_kbd_mode { AOP_KBD_OFF = 0 /* release all, link off */, AOP_KBD_ADAPTER
 #define AOP_KBD_TIMEOUT_MS 1000u
 typedef struct {
     uint8_t mode;             /* enum aop_kbd_mode */
-    uint8_t set;              /* 1 = XT, 2 = AT / PS/2 */
+    uint8_t set;              /* 0 = the adapter finds out (firmware 0.2 on), 1 = XT, 2 = AT / PS/2 */
     uint8_t seq;              /* echoed in KBD_STATUS */
     uint8_t mods;             /* HID usages 0xE0..0xE7: left Ctrl, Shift, Alt, Win, right ... */
     uint8_t nkeys;
@@ -745,12 +873,13 @@ typedef struct {
     uint8_t seq;
     uint8_t link;             /* enum aop_kbd_link, for this report */
     int8_t  rssi_dbm;         /* adapter's last hello, 0 = none */
-    uint8_t leds;             /* bit0 Scroll, 1 Num, 2 Caps - set by the PC under test */
+    uint8_t leds;             /* from the adapter's hello, see there: b0-2 = Scroll, Num, Caps, set by the PC under test */
     uint8_t adapter[6];       /* MAC, all 0 = none */
     uint8_t ncodes;
     uint8_t codes[48];        /* scan code bytes for this report, as the adapter puts them on the socket */
 } aop_kbd_status_t;
-/* KBD_HELLO: adapter -> broadcast, once a second. */
+/* KBD_HELLO: adapter -> broadcast, once a second and when leds changes. leds: b0 Scroll, b1 Num, b2 Caps; b3 the adapter is the PC's keyboard now;
+ * b4 there is a real keyboard on it too; b5 the PC is off; b6-7 the PC's keyboard port: 0 not known yet, 1 XT, 2 AT */
 typedef struct { uint8_t fw_major, fw_minor, fw_patch, leds; } aop_kbd_hello_t;
 
 #pragma pack(pop)

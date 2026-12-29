@@ -51,6 +51,25 @@ int main(int argc, char **argv)
     CHECK(t.frozen && t.cyc.end() == t.hit + 101 && (t.cyc.at(t.hit).data & 0xFF) == 0x0D);
     CHECK(t.cyc.end() - t.cyc.begin() == 1 << 12 && t.shown.size() == 1 << 12 && t.shown.front() == t.cyc.begin());   // ring has gone round
 
+    // stop at trigger in (line 92): the input is high at the start, falls, rises after the second cycle; 1 more cycle
+    {
+        CapStore g;
+        g.setStop(false, f, 0);
+        g.setStopTrig(true, 1);
+        std::vector<uint8_t> q;
+        put(q, 1u << 28 | 10, 0, 0, 1u << 28);
+        put(q, 4u << 28 | 20, 1u << 28 | 0xA000080, 48u << 16 | 0x12, 0);
+        put(q, 1u << 28 | 30, 0, 0, 0);
+        put(q, 4u << 28 | 40, 1u << 28 | 0xA000080, 48u << 16 | 0x13, 1);
+        g.feed(q.data(), q.size());
+        CHECK(!g.frozen && g.hit == UINT64_MAX);
+        q.clear();
+        put(q, 1u << 28 | 50, 0, 0, 1u << 28);
+        for (uint32_t i = 2; i < 5; i++) put(q, 4u << 28 | (40 + 20 * i), 1u << 28 | 0xA000080, 48u << 16 | i, i);
+        g.feed(q.data(), q.size());
+        CHECK(g.frozen && g.hit == 2 && g.cyc.end() == 3);
+    }
+
     // lost records of every kind, time wrap, damaged records
     CapStore l;
     std::vector<uint8_t> r;

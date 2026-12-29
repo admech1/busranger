@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/">
         <file>isadebug.png</file>
+        <file>tick.png</file>
     </qresource>
 </RCC>

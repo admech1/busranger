@@ -10,7 +10,7 @@ KINDS = ["IO RD", "IO WR", "MEM RD", "MEM WR", "DMA>MEM", "MEM>DMA", "REFRESH"]
 LINES = ([f"SA{i}" for i in range(20)] + [f"LA{i}" for i in range(17, 24)] + [f"SD{i}" for i in range(16)] +
          "BALE AEN IOR# IOW# SMEMR# SMEMW# MEMR# MEMW# SBHE# MEMCS16# IOCS16# IOCHRDY 0WS# IOCHCK# REFRESH# MASTER# TC RESETDRV BCLK OSC14 "
          "DRQ0 DRQ1 DRQ2 DRQ3 DRQ5 DRQ6 DRQ7 DACK0# DACK1# DACK2# DACK3# DACK5# DACK6# DACK7# IRQ3 IRQ4 IRQ5 IRQ6 IRQ7 IRQ9 IRQ10 IRQ11 "
-         "IRQ12 IRQ14 IRQ15 NODRIVE CAT6SYNC SPKA SPKB".split())
+         "IRQ12 IRQ14 IRQ15 NODRIVE CAT6SYNC SPKA SPKB TRIGIN PROBE TRIGOUT".split())
 
 State = namedtuple("State", "t lines")                       # t = 10 ns ticks since the capture clock started
 Time = namedtuple("Time", "t drops")
@@ -66,6 +66,7 @@ class Datagrams:
     def __init__(self): self.next = None; self.lost = self.bad = self.count = 0; self.drops = self.flags = 0
 
     def payload(self, d):
+        if len(d) > 10 and d[10] & 0x80: return b""                 # the graphics card's picture (tools/et4000)
         if len(d) < 32 or d[:4] != MAGIC or d[8] != 15 or len(d) != 16 + 16 * d[9]: self.bad += 1; return b""
         seq, self.flags, self.drops = struct.unpack_from("<I", d, 4)[0], d[10], struct.unpack_from("<I", d, 12)[0]
         if self.next is not None and seq != self.next:

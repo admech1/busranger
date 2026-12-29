@@ -29,7 +29,7 @@ The rev 21.5 ISA card is now being made and has not been tested yet. The rev 15.
 | 🔌 | Wired on the board, no software yet |
 | 📋 | Planned idea, nothing written yet |
 
-The source of the older desktop app 0.12.1 and the Python scripts are in [software/](software/). The software is a work in progress. The newer desktop app 0.20.2, ready to run on Windows, is in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for how to build 0.12.1.
+Host software, desktop app 0.20.2 and the Python scripts, is in [software/](software/). It is a work in progress. The app ready to run on Windows is in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for how to build it.
 
 ## Try the desktop app without hardware
 
@@ -39,7 +39,7 @@ The simulated PC boots into DOS: its text screen, POST codes with their meanings
 
 This is a test version. Parts marked "(later)" or "not working yet" only show where a feature will be. All measurements and the PC screen are made up. It has not been used with a real rev 21.5 card, because the first ones are still being made.
 
-Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to confirm the first start. The source of 0.20.2 is not published yet. To build the older 0.12.1 yourself, on Windows or Linux, see [software/app/README.md](software/app/README.md).
+Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to confirm the first start. To build it yourself, on Windows or Linux, see [software/app/README.md](software/app/README.md).
 
 | Screen, POST codes, power and voltages (Simulated rig) | Screen, keyboard and mouse, floppy and hard disk |
 |---|---|

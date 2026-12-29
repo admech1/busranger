@@ -67,7 +67,7 @@ private:
     double rate_ = 0;
     QTimer timer_;
     QComboBox *source_, *span_;
-    QCheckBox *cycles_, *lines_, *audio_, *kind_[4], *show_[4], *follow_, *stopOn_, *record_;
+    QCheckBox *cycles_, *lines_, *audio_, *kind_[4], *show_[4], *follow_, *stopTrig_ = nullptr, *stopOn_, *record_;
     QLineEdit *from_, *to_, *data_, *stopAddr_, *stopData_;
     QSpinBox *after_;
     QPushButton *run_;

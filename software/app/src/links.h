@@ -22,6 +22,7 @@ public:
     virtual void flush() {}   // push queued bytes out before a close (e.g. REBOOT)
     // Build and send one frame to a node.
     void send(uint8_t dst, uint16_t type, const void *payload = nullptr, uint16_t len = 0, uint8_t flags = 0);
+    uint8_t lastSeq() const { return sent_; }          // sequence number of the frame sent last: its answer has the same
     const aop_rx_t &rxStats() const { return rx_; }
 
 signals:
@@ -35,7 +36,7 @@ protected:
 private:
     static void onFrame(void *ctx, const aop_hdr_t *hdr, const uint8_t *payload);
     aop_rx_t rx_;
-    uint8_t  seq_ = 0;
+    uint8_t  seq_ = 0, sent_ = 0;
 };
 
 class SerialLink : public Link {
