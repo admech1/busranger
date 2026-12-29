@@ -26,6 +26,8 @@ struct CapCycle {                                            // CK_LOST: addr = 
 };
 struct CapState { uint64_t t; uint32_t l[3]; bool bit(int i) const { return l[i / 32] >> (i % 32) & 1; } };
 
+enum { CAP_TRIG_IN = 92 };                                  // line number of trigger in (kCapLine)
+
 struct CapFilter {                                           // what the list shows; also used as the stop condition
     uint8_t kinds = 0xFF;                                    // bit = CapKind
     uint32_t lo = 0, hi = 0xFFFFFF;
@@ -67,7 +69,8 @@ public:
     void setFilter(const CapFilter &f);
     const CapFilter &filter() const { return f_; }
     void setStop(bool on, const CapFilter &f, uint32_t after) { stopOn_ = on; stop_ = f; after_ = after; hit = UINT64_MAX; frozen = false; }
-    uint64_t hit = UINT64_MAX;                               // number of the cycle that met the stop condition
+    void setStopTrig(bool on, uint32_t after) { stopTrig_ = on; if (on) after_ = after; }   // after setStop: also stop when trigger in rises (needs line changes)
+    uint64_t hit = UINT64_MAX;                               // number of the cycle that met the stop condition, or the next one after trigger in
     bool frozen = false;
     uint64_t now() const { return t_; }
     uint64_t firstState(uint64_t t) const;                   // number of the last line state at or before t (or the oldest)
@@ -78,7 +81,7 @@ private:
     void lostAt(uint64_t t, CapLost what, uint32_t n);
     uint64_t time(uint32_t lo);
     CapFilter f_, stop_;
-    bool stopOn_ = false, haveDrops_ = false, haveCyc_ = false, haveAud_ = false;
+    bool stopOn_ = false, stopTrig_ = false, tin_ = false, haveTin_ = false, haveDrops_ = false, haveCyc_ = false, haveAud_ = false;
     uint32_t after_ = 0, left_ = 0, drops_ = 0, nextCyc_ = 0, nextAud_ = 0;
     uint64_t t_ = 0;
 };

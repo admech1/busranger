@@ -1,6 +1,7 @@
 """Controls the ISA card rev 15 over its normal USB port (the RP2350's serial port): capture stream, Ethernet, bench tests, BIOS ROM emulator.
 
   python card.py status                               stream, USB 2.0 and Ethernet state
+  python card.py check                                first power-on test of a new card, out of the PC, on USB alone: one line per part, PASS or FAIL
   python card.py stream cycles audio --to net         switch the capture stream on (sources: cycles lines sense audio; --to usb net)
   python card.py stream off
   python card.py stream cycles --kinds io dma         only these cycles (io mem dma refresh)
@@ -14,10 +15,11 @@
   python card.py gfx on [--bus8] | off                act as the PC's graphics card, now and at every start; resets the PC.
                                                       Take every other graphics card out first. --bus8: no 16-bit memory cycles
   python card.py slot status | off                    the card as serial port, floppy controller and ROM in the PC (debug design, version 4)
-  python card.py slot run [--com 3F8] [--a DISK.img] [--b DISK.img] [--rom ROM.bin --romseg D000]
+  python card.py slot run [--com 3F8] [--a DISK.img] [--b DISK.img] [--rom ROM.bin --romseg D000 | --hdd DISK.img]
                                                       switches them on and serves them until Ctrl+C; needs this program running for disks and serial.
                                                       Take out or disable the PC's own controller at the same address first.
                                                       --write: the PC may change the image files (otherwise write protected)
+                                                      --hdd: image of a hard disk; the PC gets it as C: with the card's own ROM (--behind: after its own disks)
                                                       --hd5: 360 KB image in a drive the PC takes for a 1.2 MB one
                                                       --comirq N, --fdcirq N (0 = none), --fdc370, --fastdma, --no3f7 (old hard disk card in the PC)
                                                       --tcp 2323: serial port on this computer's TCP port instead of this window
@@ -35,17 +37,20 @@
 
 Options: --port COM13 (otherwise found by its USB numbers; --direct uses the BIOS emulator module's own USB port).
 Needs pyserial. Receiving the stream: capture.py. Not tried on hardware yet."""
-import argparse, socket, struct, sys, threading, time, zlib
+import argparse, mmap, os, socket, struct, sys, threading, time, zlib
 
 HOST, ISA, BIOS = 0, 1, 5
 LOG, ACK, TEST_CMD, TEST_RESULT = 3, 4, 0x400, 0x401
 STREAM_CFG, STREAM_STATUS = 0x11C, 0x11D
 GFX_CMD, GFX_STATUS, FW_BEGIN, FW_CHUNK, FW_END, FW_STATUS = 0x11E, 0x11F, 0x20, 0x21, 0x22, 0x23
 SLOT_CFG, SLOT_STATUS, SLOT_ROM, SLOT_COM, DISK_MOUNT, DISK_READ, DISK_DATA, DISK_WRITE, DISK_DONE = range(0x120, 0x129)
+HDD_MOUNT, HDD_STATUS, HDD_READ, HDD_DATA, HDD_WRITE, HDD_DONE, MOUSE, SLOT_SAVE = range(0x12B, 0x133)
+S_MOUSE = "<hhB3x"
 FX_CMD, FX_STATUS, FX_DATA, FX_READ = 0x605, 0x606, 0x607, 0x608
 RE_CMD, RE_STATUS, RE_DATA, RE_READ, RE_WRITES = 0x600, 0x601, 0x602, 0x603, 0x604
 S_CFG, S_STATUS = "<4B12s4sH", "<BBBBBBbBIIHH6s4sH"
 S_SCFG, S_SSTAT, S_MOUNT, S_DREAD, S_DDATA = "<6BH", "<BB6BH4BIII", "<6B", "<BBH", "<BBH"
+S_HMOUNT, S_HSTAT, S_HREAD, S_HDATA = "<4BHHII", "<4B4BHHIIIIII", "<IHH", "<IB3x"
 S_FCMD, S_FSTAT = "<6BHII", "<8BIIIIIHBB"
 S_RCMD, S_RSTAT = "<6BHII", "<8BIIIIIHH"
 SRC = {"lines": 1, "sense": 2, "cycles": 4, "audio": 8}
@@ -57,7 +62,8 @@ GERR = ["ok", "the FPGA does not hold the graphics design (PC off, or debug desi
         "the memory chip U_RAM does not hold the video BIOS (rev 15.1 or later, with the chip fitted?)", "the slot drive was refused", "the FPGA stopped answering"]
 FWERR = ["ok", "size not possible", "piece out of order", "flash error", "checksum wrong, or not a video BIOS", "not started", "restarting"]
 SERR = ["ok", "FPGA not running, or its design is too old (version 4 needed)", "settings not possible", "serial port and floppy interrupt share a level output: use one of IRQ3-9 and one of IRQ10-15",
-        "not a valid option ROM", "slot drive refused, or the FPGA stopped answering"]
+        "not a valid option ROM", "slot drive refused, or the FPGA stopped answering", "this FPGA design has no hard disk (version 7 needed)"]
+HERR = ["", "size or geometry not possible", "the PC is using another image: switch it off or reset it first"]
 GEOM = {163840: (40, 1, 8), 184320: (40, 1, 9), 327680: (40, 2, 8), 368640: (40, 2, 9), 737280: (80, 2, 9), 1228800: (80, 2, 15), 1474560: (80, 2, 18), 2949120: (80, 2, 36)}
 COMS = {"3F8": 0, "2F8": 1, "3E8": 2, "2E8": 3}
 RSTATE = ["idle", "armed, waiting for the PC's power", "answering for the PC's ROM", "reading the chip"]
@@ -151,7 +157,7 @@ class Card:
         return dict(zip(("gateware", "sources", "dest", "kinds", "usb", "net", "phase", "flags", "drops", "datagrams", "good", "bad", "mac", "ip", "port"), v))
 
     def test(self, name, arg16=0, timeout=5.0, arg8=0):
-        ids = {"phy": T_ETH_PHY, "trim": T_ETH_TRIM, "config": T_FPGA_CONFIG, "slot": T_FPGA_SLOT}
+        ids = {"phy": T_ETH_PHY, "trim": T_ETH_TRIM, "config": T_FPGA_CONFIG, "slot": T_FPGA_SLOT, "adc": T_ADC, "spi": T_FPGA_SPI, "memory": T_MEMORY}
         p = self.ask(ISA, TEST_CMD, struct.pack(S_TCMD, ids[name], arg8, arg16, 0), (TEST_RESULT,), timeout)[1]
         return bool(p[1]), struct.unpack_from("<8i", p, 4)
 
@@ -227,9 +233,10 @@ class Card:
 
 # test numbers and layout from protocol/include/atxovp_proto.h (test_card.py compares them with the C header)
 T_ETH_PHY, T_ETH_TRIM, T_FPGA_CONFIG, T_FPGA_SLOT, S_TCMD = 20, 21, 8, 14, "<BBHI"
+T_ADC, T_FPGA_SPI, T_MEMORY = 7, 17, 22
 
 
-CHIPS = {0x4002093: "XC6SLX16 (rev 15 to 17)", 0x4024093: "XC6SLX25T (rev 18)", 0x4001093: "XC6SLX9 (Rev 2.17)"}
+CHIPS = {0x4002093: "XC6SLX16 (rev 15 to 17)", 0x4024093: "XC6SLX25T (rev 18 to 21)", 0x4001093: "XC6SLX9 (Rev 2.17)"}
 
 
 def chip_of(design):
@@ -271,7 +278,7 @@ def show_stream(s):
 
 
 def show_gfx(s):
-    print("graphics card:", ["graphics design not running", "design loaded, slot not driven", f"RUNNING, {'8' if s['flags'] & 2 else '16'}-bit memory cycles"][s["state"]]
+    print("graphics card:", ["no FPGA design with the graphics card running", "design loaded, slot not driven", f"RUNNING, {'8' if s['flags'] & 2 else '16'}-bit memory cycles"][s["state"]]
           + f"; starts with the PC: {'yes' if s['flags'] & 1 else 'no'}")
     print(f"  video BIOS stored: {'CRC-32 %08X' % s['crc'] if s['size'] else 'none'}; in the memory chip: {s['loaded']} bytes")
     if s["err"]:
@@ -306,9 +313,55 @@ class Disk:
         return True
 
 
+def hdd_mount(flags, cyls, heads, spt, sectors, ident):
+    return struct.pack(S_HMOUNT, flags, heads, spt, 0, cyls, 0, sectors, ident)
+
+
+def hdd_status(p):
+    v = struct.unpack(S_HSTAT, p)
+    return dict(zip(("err", "running", "in_use", "busy", "flags", "heads", "spt", "r1", "cyls", "r2", "sectors", "id", "reads", "writes", "errors", "last_lba"), v))
+
+
+def hdd_answer(img, typ, p, write=True):
+    """what the card gets back for HDD_READ or HDD_WRITE: list of (type, payload). img: a bytearray or memory map of the whole image"""
+    if typ == HDD_READ:
+        lba, n, _ = struct.unpack(S_HREAD, p)
+        return [(HDD_DATA, struct.pack(S_HDATA, i, (i + 1) * 512 > len(img)) + bytes(img[i * 512:(i + 1) * 512])) for i in range(lba, lba + n)]
+    lba = struct.unpack_from(S_HDATA, p)[0]
+    ok = write and (lba + 1) * 512 <= len(img) and len(p) == 520
+    if ok:
+        img[lba * 512:(lba + 1) * 512] = p[8:]
+    return [(HDD_DONE, struct.pack(S_HDATA, lba, not ok))]
+
+
+class HardDisk:
+    """an image of a hard disk on this computer: plain sectors, as the desktop app makes it"""
+    def __init__(self, name, write=False, behind=False):
+        self.f = open(name, "r+b" if write else "rb")
+        size = self.f.seek(0, 2) // 512
+        self.f.seek(0)
+        b = self.f.read(512)
+        self.heads, self.spt = 16, 63
+        if size and b[510:512] == b"\x55\xAA":            # the partition's last head and sector tell how the image was made
+            for i in range(446, 510, 16):
+                if b[i + 4] and b[i + 5] and b[i + 6] & 63:
+                    self.heads, self.spt = b[i + 5] + 1, b[i + 6] & 63
+                    break
+        self.cyls = min(1024, size // (self.heads * self.spt))
+        if not self.cyls:
+            sys.exit(f"{name}: too small for a hard disk image")
+        self.write, self.sectors, self.behind = write, size, behind
+        self.map = mmap.mmap(self.f.fileno(), size * 512, access=mmap.ACCESS_WRITE if write else mmap.ACCESS_READ)
+        self.ident = zlib.crc32(os.path.abspath(name).encode()) ^ size
+
+    def mount(self):
+        return hdd_mount(1 | (not self.write) << 1 | self.behind << 2, self.cyls, self.heads, self.spt, self.sectors, self.ident)
+
+
 class Server:
     """answers the card's disk requests and passes serial bytes on"""
-    def __init__(self, card, disks, com_out):
+    def __init__(self, card, disks, com_out, hard=None):
+        self.hard = hard
         self.card, self.disks, self.com_out, self.out, self.room, self.wait = card, disks, com_out, bytearray(), 0, 0.0
 
     def send(self, typ, payload):
@@ -326,6 +379,9 @@ class Server:
             unit, _, lba = struct.unpack_from(S_DDATA, p)
             ok = self.disks[unit] is not None and self.disks[unit].put(lba, p[4:])
             self.send(DISK_DONE, struct.pack(S_DDATA, unit, not ok, lba))
+        elif typ in (HDD_READ, HDD_WRITE) and self.hard:
+            for t, q in hdd_answer(self.hard.map, typ, p, self.hard.write):
+                self.send(t, q)
         elif typ == SLOT_COM:
             self.room = struct.unpack_from("<H", p)[0]
             if f[0] & 2:                                 # the answer to what we sent last
@@ -348,9 +404,10 @@ class Server:
 
 def show_slot(s):
     d = s["devices"]
-    names = [n for b, n in ((1, "serial port " + [*COMS][s["com_port"] & 3] + (f" IRQ{s['com_irq']}" if s["com_irq"] else " without interrupt")),
+    names = [n for b, n in ((1, ("serial mouse " if s["options"] & 8 else "serial port ") + [*COMS][s["com_port"] & 3] + (f" IRQ{s['com_irq']}" if s["com_irq"] else " without interrupt")),
                             (2, "floppy controller " + ("370" if s["options"] & 2 else "3F0") + (f" IRQ{s['fdc_irq']}" if s["fdc_irq"] else " without interrupt")),
-                            (4, f"ROM at {s['rom_seg']:04X}:0")) if d & b]
+                            (4, f"ROM at {s['rom_seg']:04X}:0"),
+                            (8, f"hard disk, ports {0x300 + 32 * (s['reserved'] & 3):X}, ROM at {s['rom_seg'] or 0xC800:04X}:0")) if d & b]
     print("slot devices:", "RUNNING: " + ", ".join(names) if s["running"] else "off" + (" (set up: " + ", ".join(names) + ")" if names else ""))
     if d & 2:
         print(f"  sectors read {s['reads']}, written {s['writes']}, commands with an error {s['errors']}, heads on track {s['cyl_a']} / {s['cyl_b']}")
@@ -361,10 +418,12 @@ def show_slot(s):
 def slot_run(card, o, rom):
     disks = [Disk(n, o.write, o.hd5) if n else None for n in (o.a, o.b)]
     floppy = any(disks)
-    dev = bool(o.com) | floppy << 1 | (rom is not None) << 2
+    hard = HardDisk(o.hdd, o.write, o.behind) if o.hdd else None
+    dev = bool(o.com) | floppy << 1 | (rom is not None) << 2 | bool(hard) << 3
     com = COMS[o.com] if o.com else 0
-    com_irq = o.comirq if o.comirq is not None else 0 if floppy else (4, 3)[com & 1]
-    if o.com and floppy and o.comirq is None:
+    old = o.com and floppy and o.comirq is None and not card.test("spi")[1][3] & 0x10      # before rev 20 the two share a level
+    com_irq = o.comirq if o.comirq is not None else 0 if old else (4, 3)[com & 1]
+    if old:
         print("serial port without an interrupt: IRQ3/4 cannot be used together with the floppy's IRQ6. --comirq 10 is possible if the PC's program can use it")
     client = []
 
@@ -378,7 +437,12 @@ def slot_run(card, o, rom):
         else:
             sys.stdout.write(d.decode("cp437"))
             sys.stdout.flush()
-    srv = Server(card, disks, com_out)
+    srv = Server(card, disks, com_out, hard)
+    if hard:
+        s = hdd_status(card.ask(ISA, HDD_MOUNT, hard.mount(), (HDD_STATUS,))[1])
+        if s["err"]:
+            sys.exit("error: " + HERR[s["err"]])
+        print(f"hard disk: {hard.cyls} cylinders, {hard.heads} heads, {hard.spt} sectors, {hard.cyls * hard.heads * hard.spt // 2048} MB. Reset the PC now if it is on")
     if rom is not None:
         card.slot_rom(rom)
     if o.tcp:
@@ -393,7 +457,7 @@ def slot_run(card, o, rom):
     try:
         for i, d in enumerate(disks):
             card.mount(i, d)
-        show_slot(card.slot(struct.pack(S_SCFG, dev, (not o.no3f7) | o.fdc370 << 1 | o.fastdma << 2, com, com_irq, o.fdcirq, 0, int(o.romseg, 16))))
+        show_slot(card.slot(struct.pack(S_SCFG, dev, (not o.no3f7) | o.fdc370 << 1 | o.fastdma << 2, com, com_irq, o.fdcirq, 0, int(o.romseg or "D000", 16) if rom is not None else int(o.romseg or "0", 16))))
         print("serving; Ctrl+C switches the slot devices off")
         while True:
             srv.poll()
@@ -470,9 +534,47 @@ def trim(card, ms):
     return ok
 
 
+def first_check(card, wait=1.5):
+    """A new card out of the PC, on USB alone. Changes nothing that is kept, and never drives the slot."""
+    bad = []
+
+    def line(name, ok, text, hint=""):
+        print(f"{'PASS' if ok else 'FAIL'}  {name:22} {text}" + (f"\n      {hint}" if not ok and hint else ""))
+        if not ok:
+            bad.append(name)
+        return ok
+    _, v = card.test("adc")
+    line("3.3 V supply", 3150 <= v[5] <= 3450, f"{v[5] / 1000:.2f} V (3.15 to 3.45)", "check U_PS")
+    line("card 5 V", 4500 <= v[4] <= 5500, f"{v[4] / 1000:.2f} V (4.5 to 5.5)", "weak USB port or cable, or the supply switches")
+    line("slot 5 V is dead", v[0] < 500, f"{v[0] / 1000:.2f} V (under 0.5 V with the card out of a PC)", "USB power leaks into the slot, or the card is in a running PC: do not put it into a PC")
+    print("      1.2 V and 1.8 V have no sensor: measure TP_1V2 (1.16 to 1.26 V) and TP_1V8 (1.7 to 1.9 V) with a meter")
+    ok, v = card.test("config", timeout=10)
+    if not line("FPGA loads", ok, f"{v[2]} bytes in {v[1]} ms" if ok else f"code {v[0]}", "no design stored? Load one first: card.py design FILE.bin"):
+        return False
+    ok, v = card.test("spi")
+    if not line("FPGA answers", ok, f"ID {v[1]:02X}, design version {v[2]:02X}, {v[4]} pattern errors", "ID wrong: look for 12 MHz at X_USB pin 3 and 60 MHz at U_USB pin 1, the FPGA runs from it"):
+        return False
+    st = v[3]
+    line("FPGA clocks locked", st & 4, "ok" if st & 4 else "no")
+    line("slot not driven", st & 3 == 3, "ok" if st & 3 == 3 else f"status {st:02X}")
+    line("rev 20 / 21 design", st & 0x30 == 0x30, ("with" if st & 0x40 else "without") + " graphics card", "this file was built for an older board")
+    time.sleep(wait)                                     # the Ethernet chip's set-up
+    ok, v = card.test("phy")
+    line("Ethernet chip", ok, f"ID {v[0] & 0xFFFFFFFF:08X} (001CC916 expected), its clock output {v[6] / 1000:.2f} MHz", "crystal X_PHY, supplies and reset of U_PHY")
+    s = card.stream()
+    print(f"      Ethernet cable: {'gigabit link' if s['net'] & 3 == 3 else 'link below gigabit' if s['net'] & 1 else 'none'}; USB 2.0 port: "
+          + ("high speed" if s["usb"] & 3 == 3 else "full speed only" if s["usb"] & 1 else "no PC connected") + " (not part of the result)")
+    if st & 0x40:
+        ok, v = card.test("memory")
+        line("memory chip U_RAM", ok, "32 KB written and read back" if ok else GERR[v[0]] if 0 <= v[0] < len(GERR) else f"code {v[0]}")
+        line("module memory (PSRAM)", v[2], f"{v[3] // 1024} MB" if v[2] else "not found on RP1's module", "only needed for storing; the card works without it")
+    print("RESULT: PASS" if not bad else "RESULT: FAIL: " + ", ".join(bad))
+    return not bad
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("cmd", choices=["status", "stream", "ip", "phy", "trim", "log", "rom", "gfx", "design", "slot", "fdd"])
+    a.add_argument("cmd", choices=["status", "check", "stream", "ip", "phy", "trim", "log", "rom", "gfx", "design", "slot", "fdd"])
     a.add_argument("args", nargs="*")
     a.add_argument("--port")
     a.add_argument("--direct", action="store_true")
@@ -490,7 +592,9 @@ def main():
     a.add_argument("--a")
     a.add_argument("--b")
     a.add_argument("--rom")
-    a.add_argument("--romseg", default="D000")
+    a.add_argument("--romseg")
+    a.add_argument("--hdd")
+    a.add_argument("--behind", action="store_true")
     a.add_argument("--tcp", type=int)
     a.add_argument("--unit", type=str.upper, choices=["A", "B"], default="A")
     for n in ("write", "hd5", "fdc370", "fastdma", "no3f7"):
@@ -524,8 +628,8 @@ def main():
             sys.exit(f"{len(floppy)} bytes is not the size of a plain floppy image")
     oprom = None
     if o.cmd == "slot" and o.args[0] == "run":
-        if not (o.com or o.a or o.b or o.rom):
-            a.error("slot run: give at least one of --com --a --b --rom")
+        if not (o.com or o.a or o.b or o.rom or o.hdd):
+            a.error("slot run: give at least one of --com --a --b --rom --hdd")
         if o.rom:
             oprom = open(o.rom, "rb").read()
             if len(oprom) > 8192 or oprom[:2] != b"\x55\xAA" or not 0 < oprom[2] * 512 <= len(oprom) or sum(oprom[:oprom[2] * 512]) & 255:
@@ -539,6 +643,8 @@ def main():
     x = o.args
     if o.cmd == "status":
         show_stream(card.stream())
+    elif o.cmd == "check":
+        sys.exit(0 if first_check(card) else 1)
     elif o.cmd in ("stream", "ip"):
         s = card.stream()
         src, dst, kinds, flags = s["sources"], s["dest"], s["kinds"], 0

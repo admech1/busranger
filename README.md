@@ -29,7 +29,7 @@ The rev 21.5 ISA card is now being made and has not been tested yet. The rev 15.
 | 🔌 | Wired on the board, no software yet |
 | 📋 | Planned idea, nothing written yet |
 
-Host software, desktop app 0.12.1 and the Python scripts, is in [software/](software/). It is a work in progress. A ready-to-run Windows demo is in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for how to build it.
+Host software, desktop app 0.20.2 and the Python scripts, is in [software/](software/). It is a work in progress. A ready-to-run Windows demo of the older 0.12.1 is in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for how to build it.
 
 ## Try the desktop app without hardware
 
@@ -37,7 +37,7 @@ Download `ISA-Sentinel-demo-0.12.1-windows-x64.zip` from [Releases](https://gith
 
 You will see simulated supply rails, POST codes with their meanings, the detected BIOS and the text screen of a simulated PC as it boots into DOS. Use the Simulator menu to inject faults. All values and the PC screen are made up. This demo has not been used with a real rev 21.5 card, because the first ones are still being made.
 
-Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to confirm the first start. To build it yourself, on Windows or Linux, see [software/app/README.md](software/app/README.md).
+Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to confirm the first start. To build the newer 0.20.2 yourself, on Windows or Linux, see [software/app/README.md](software/app/README.md).
 
 | Demo main window (Simulated rig) | Simulated PC text screen |
 |---|---|

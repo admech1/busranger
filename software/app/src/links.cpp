@@ -9,7 +9,7 @@ Link::Link(QObject *parent) : QObject(parent)
 void Link::send(uint8_t dst, uint16_t type, const void *payload, uint16_t len, uint8_t flags)
 {
     QByteArray out(AOP_MAX_WIRE, 0);
-    size_t n = aop_frame_build(reinterpret_cast<uint8_t *>(out.data()), flags, AOP_NODE_HOST, dst, seq_++, type,
+    size_t n = aop_frame_build(reinterpret_cast<uint8_t *>(out.data()), flags, AOP_NODE_HOST, dst, sent_ = seq_++, type,
                                payload, len);
     if (n) {
         out.resize(int(n));
@@ -56,7 +56,7 @@ bool SerialLink::open()
 // ---------------- simulated ----------------
 SimLink::SimLink(QObject *parent) : Link(parent), sim_(new Simulator(this))
 {
-    connect(sim_, &Simulator::wireOut, this, [this](const QByteArray &b) { feed(b); });
+    connect(sim_, &Simulator::wireOut, this, [this](const QByteArray &b) { feed(b); }, Qt::QueuedConnection);   // an answer never comes inside send(), as on a real port
 }
 
 bool SimLink::open()

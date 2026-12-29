@@ -18,6 +18,7 @@ class QLineEdit;
 class QPlainTextEdit;
 class QTableWidget;
 class QCheckBox;
+class TrigBox;
 
 class SnoopPanel : public QWidget {
     Q_OBJECT
@@ -30,6 +31,9 @@ public:
     // Slot +5 V state from SLOT_RAILS. An off -> on change starts the RTC battery test (decision 54).
     void slotPower(bool on);
 
+    QByteArray romImage(QString *what) const;   // complete image of the window, else empty and what says what is missing
+    TrigBox *trig() const { return trig_; }   // trigger pins: they use the watches of this panel
+
 signals:
     // System BIOS maker found in the F0000 image ("American Megatrends", "Award", "Phoenix") + BIOS date. Only sent once
     // the reads of this session match the image; empty = not known (any more).
@@ -40,6 +44,7 @@ private:
     void refreshCmos();
     void refreshRom();
     Link *link_ = nullptr;
+    TrigBox *trig_ = nullptr;
     QLineEdit *post0_ = nullptr, *post1_ = nullptr;
     QLineEdit *mAddr_[AOP_IOW_MATCHERS] = {}, *mMask_[AOP_IOW_MATCHERS] = {};
     QComboBox *mRw_[AOP_IOW_MATCHERS] = {};

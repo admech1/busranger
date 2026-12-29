@@ -24,6 +24,7 @@ public:
 
     // Fault scenarios (driven from the app's "Simulator" menu)
     void injectOvercurrent(int rail);
+    void setSensorLost(bool on) { simLost_ = on; }       // the DS18B20 on the processor stops answering
     void setHangAtCode(int code) { hangCode_ = code; }   // -1 = no hang
 
 signals:
@@ -80,6 +81,10 @@ private:
     bool snapStream_ = false, fpgaDone_ = false;
     uint16_t simThr_[6] = {2200, 2875, 2469, 1350, 1500, 1500}, simThrKept_[6] = {};
     bool simKeep_ = false;
+    aop_temp_limits_t simLim_{0, AOP_TLS_VALID, AOP_TL_BOARD_MAX, AOP_TL_PROBE_DEF, 0};   // DS18B20 sensors and temperature limits
+    double simWarm_ = 0;                                                                // 0..1, how warm the simulated PC is
+    uint8_t simHot_ = 0;
+    bool simLost_ = false;
     aop_crowbar_cfg_t simCb_{};
     aop_calibration_t simCal_{};
     void screenTick(uint64_t t);   // R9: the simulated PC's screen, in step with its POST codes
@@ -88,6 +93,26 @@ private:
     uint64_t nextScr_ = 0;
     void sendScreenRegs();
     bool scrUsed_ = false, scrCursor_ = false;
+    void diskTick(uint64_t t);     // the simulated PC reads its floppy
+    aop_slot_status_t simSlot_{};
+    aop_gfx_status_t simGfx_{};               // graphics card: stored video BIOS
+    aop_fw_begin_t simUp_{};
+    aop_romemu_status_t simRom_{};
+    QByteArray simImg_, simChip_;             // video BIOS being loaded, BIOS chip on the ROM cable
+    uint8_t simIp_[4] = {169, 254, 15, 15};
+    uint16_t simPort_ = 5015;
+    void romCmd(const aop_hdr_t *hdr, const uint8_t *payload);
+    aop_hdd_status_t simHdd_{};
+    uint32_t simHddLba_ = 0;
+    uint64_t nextHdd_ = 0;
+    QByteArray simSec_;                       // boot sector as it came: written back once
+    void hddTick(uint64_t t);
+public:
+    int mouseX = 0, mouseY = 0, mouseB = 0, saved = -1;   // what the simulated card got
+private:
+    aop_disk_mount_t simDisk_[2] = {};
+    uint64_t nextDisk_ = 0;
+    int simLba_ = 0;
     uint64_t scrDos_ = 0;   // when the simulated DOS started
     void radioCmd(const aop_hdr_t *hdr, const uint8_t *payload);   // the ESP32, with no keyboard adapter
     aop_kbd_state_t simKbd_{};

@@ -9,6 +9,7 @@ assert len(want) == len(got) > 1000, (len(want), len(got))
 for a, b in zip(want, got): assert a == b, (a, b)
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../app/src/capture.cpp"), encoding="utf-8").read()
 names = re.findall(r'"([^"]*)"', re.search(r"kCapLine\[96\] = \{(.*?)\};", src, re.S)[1])
-same = {"0WS": "OWS", "RESETDRV": "RESET", "BCLK": "CLK", "OSC14": "OSC", "NODRIVE": "", "CAT6SYNC": "", "SPKA": "SPK_A", "SPKB": "SPK_B"}
-assert names == [same.get(n.rstrip("#"), n.rstrip("#")) for n in LINES] + [""] * 4
+same = {"0WS": "OWS", "RESETDRV": "RESET", "BCLK": "CLK", "OSC14": "OSC", "NODRIVE": "", "CAT6SYNC": "", "SPKA": "SPK_A", "SPKB": "SPK_B",
+        "TRIGIN": "TRIG_IN", "TRIGOUT": "TRIG_OUT"}
+assert names == [same.get(n.rstrip("#"), n.rstrip("#")) for n in LINES] + [""] * (96 - len(LINES)), names
 print("PASS")

@@ -34,7 +34,7 @@ const char *const kCapLine[96] = {
     "SD13", "SD14", "SD15", "BALE", "AEN", "IOR", "IOW", "SMEMR", "SMEMW", "MEMR", "MEMW", "SBHE", "MEMCS16", "IOCS16", "IOCHRDY", "OWS", "IOCHCK",
     "REFRESH", "MASTER", "TC", "RESET", "CLK", "OSC", "DRQ0", "DRQ1", "DRQ2", "DRQ3", "DRQ5", "DRQ6", "DRQ7", "DACK0", "DACK1", "DACK2", "DACK3",
     "DACK5", "DACK6", "DACK7", "IRQ3", "IRQ4", "IRQ5", "IRQ6", "IRQ7", "IRQ9", "IRQ10", "IRQ11", "IRQ12", "IRQ14", "IRQ15", "", "", "SPK_A", "SPK_B",
-    "", "", "", ""};   // names as in isasignals.cpp
+    "TRIG_IN", "PROBE", "TRIG_OUT", ""};   // names as in isasignals.cpp
 
 static uint32_t rd32(const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 static void wr32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = uint8_t(v >> (8 * i)); }
@@ -45,7 +45,7 @@ void CapStore::clear()
     cyc.clear(); st.clear(); shown.clear();
     std::fill(std::begin(kinds), std::end(kinds), 0);
     audio = sense = bad = lost = 0;
-    haveDrops_ = haveCyc_ = haveAud_ = frozen = false;
+    haveDrops_ = haveCyc_ = haveAud_ = haveTin_ = frozen = false;
     hit = UINT64_MAX;
     t_ = 0; left_ = 0;
 }
@@ -98,7 +98,13 @@ void CapStore::feed(const uint8_t *p, size_t n)
             continue;
         }
         const uint32_t kind = w1 >> 28;
-        if (tag == 1) { const uint64_t t = time(lo); st.push({t, {w1, w2, w3}}); }
+        if (tag == 1) {
+            const uint64_t t = time(lo);
+            const bool tin = w3 >> (CAP_TRIG_IN - 64) & 1;
+            st.push({t, {w1, w2, w3}});
+            if (stopTrig_ && tin && haveTin_ && !tin_ && hit == UINT64_MAX) { hit = cyc.end(); left_ = after_; if (!left_ || !cyc.end()) frozen = true; }   // lines only: stop at once
+            tin_ = tin; haveTin_ = true;
+        }
         else if (tag == 3 && w1 >= 1 && w1 <= 8) { time(lo); sense += w1; }
         else if (tag == 4 && kind <= 6) {
             const uint64_t t = time(lo);
@@ -355,7 +361,7 @@ void CapEngine::loopNet()
             const uint8_t *p = b.data();
             uint32_t miss;
             const size_t len = dg.payload(p, size_t(n), miss);
-            if (!len) { if (n > 10 && !std::memcmp(b.data(), "ISA5", 4) && (b[10] & 0x80)) say("The card is loaded with the graphics card design"); continue; }
+            if (!len) { if (n > 10 && !std::memcmp(b.data(), "ISA5", 4) && (b[10] & 0x80)) say("Ethernet carries the graphics card's picture now: capture over USB 2.0 instead"); continue; }
             if (!heard) { heard = true; say(""); }
             last = std::chrono::steady_clock::now();
             datagrams = dg.count; netMissing = dg.missing;

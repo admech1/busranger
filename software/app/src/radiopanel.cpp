@@ -92,6 +92,7 @@ bool KeyPad::event(QEvent *e)
         auto *k = static_cast<QKeyEvent *>(e);
         const uint8_t u = usageOf(k->nativeScanCode());
         if (u == 0x29 && !escToPc_) { if (t == QEvent::ShortcutOverride) e->ignore(); else e->accept(); return true; }   // Esc = E-STOP
+        if (letGo_ && u == letGo_) { e->accept(); if (t == QEvent::KeyRelease) setActive(false); return true; }
         e->accept();                        // keeps Tab, Alt+letter and the app's shortcuts away from the app
         if (t == QEvent::ShortcutOverride || k->isAutoRepeat() || !u) return true;
         if (t == QEvent::KeyPress) {
@@ -152,6 +153,8 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
     mode_->addItem(tr("Test: show the scan codes only"), int(AOP_KBD_TEST));
     mode_->addItem(tr("Keyboard adapter"), int(AOP_KBD_ADAPTER));
     set_ = new QComboBox;
+    set_->addItem(tr("Finds out by itself"), 0);
+    set_->setToolTip(tr("The keyboard module looks which kind of port the PC has. Choose AT or XT only if that goes wrong."));
     set_->addItem(tr("AT / PS/2 (set 2)"), 2);
     set_->addItem(tr("XT (set 1)"), 1);
     esc_ = new QCheckBox(tr("Esc goes to the machine (E-STOP by the red button only)"));   // off at every start
@@ -199,7 +202,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
     split->setStretchFactor(1, 3);
 
     QSettings s;
-    set_->setCurrentIndex(std::max(0, set_->findData(s.value("kbd/set", 2).toInt())));
+    set_->setCurrentIndex(std::max(0, set_->findData(s.value("kbd/set", 0).toInt())));
     connect(set_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] { stopKeys(); QSettings().setValue("kbd/set", set_->currentData().toInt()); });
     connect(mode_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { stopKeys(); kbd_->setText(" "); });
@@ -218,7 +221,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
     connect(&pump_, &QTimer::timeout, this, &RadioPanel::pump);
     connect(&keep_, &QTimer::timeout, this, [this] {
         const int m = mode_->currentData().toInt();   // also with no key down while typing, so the adapter link stays up
-        if (q_.isEmpty() && (last_.mods || !last_.keys.isEmpty() || (m == AOP_KBD_ADAPTER && pad_->active()))) sendReport(last_, uint8_t(m));
+        if (q_.isEmpty() && (last_.mods || !last_.keys.isEmpty() || (m == AOP_KBD_ADAPTER && (pad_->active() || remote_)))) sendReport(last_, uint8_t(m));
     });
     pump_.setInterval(20);
     keep_.setInterval(300);
@@ -237,6 +240,7 @@ void RadioPanel::setLink(Link *l)
     fw_.clear();
     st_ = {};
     unanswered_ = 0;
+    old_ = false;
     pad_->setActive(false);
     if (l) {
         poll_.start(2000);
@@ -333,11 +337,16 @@ void RadioPanel::onFrame(const Frame &f)
         if (n < int(sizeof s)) break;
         std::memcpy(&s, p, sizeof s);
         unanswered_ = 0;
+        const bool tells = s.link == AOP_KL_DELIVERED && (s.leds & 0xF8);         // module firmware 0.2 or later
+        const QString port = s.leds >> 6 == 1 ? tr(" (XT keyboard port)") : s.leds >> 6 == 2 ? tr(" (AT or PS/2 keyboard port)") : QString();
+        const QString no = !tells ? QString() : s.leds & 0x20 ? tr("The keyboard module says that the test PC is off")
+                         : !(s.leds & 8) ? (s.leds & 0x10 ? tr("The real keyboard has the test PC now") : tr("The keyboard module is not working as the PC's keyboard yet")) : QString();
+        if (remote_) emit keyboardState(!no.isEmpty() ? no : s.link == AOP_KL_DELIVERED ? tr("Typing on the test PC") + port : s.link == AOP_KL_NO_ADAPTER ? tr("Keyboard module not found: keys go nowhere") : s.link == AOP_KL_FAILED ? tr("Key not delivered") : QString(), s.link == AOP_KL_DELIVERED && no.isEmpty());
         const QString leds = QString("%1%2%3").arg(s.leds & 2 ? " Num" : "", s.leds & 4 ? " Caps" : "", s.leds & 1 ? " Scroll" : "");
         switch (s.link) {
         case AOP_KL_TEST: kbd_->setText(tr("Test mode: codes come back from the ESP32, nothing reaches the machine.")); break;
         case AOP_KL_NO_ADAPTER: kbd_->setText(tr("<span style='color:#FFB040'>No keyboard adapter heard - keys go nowhere.</span>")); break;
-        case AOP_KL_DELIVERED: kbd_->setText(tr("Adapter %1, %2 dBm, lock lights:%3").arg(hex(s.adapter, 6).replace(' ', ':')).arg(s.rssi_dbm).arg(leds.isEmpty() ? tr(" off") : leds)); break;
+        case AOP_KL_DELIVERED: kbd_->setText(tr("Adapter %1, %2 dBm, lock lights:%3").arg(hex(s.adapter, 6).replace(' ', ':')).arg(s.rssi_dbm).arg(leds.isEmpty() ? tr(" off") : leds) + port + (no.isEmpty() ? QString() : "<br><span style='color:#FFB040'>" + no + "</span>")); break;
         case AOP_KL_FAILED: kbd_->setText(tr("<span style='color:#FF6060'>Key not delivered to the adapter.</span>")); break;
         default: break;
         }
@@ -355,6 +364,19 @@ void RadioPanel::keyEvent(uint8_t u, bool down)
     else if (!held_.keys.contains(u) && held_.keys.size() < int(AOP_KBD_KEYS)) held_.keys << u;
     push(held_);
 }
+
+void RadioPanel::remoteActive(bool on)
+{
+    remote_ = on;
+    if (on) old_ = false;                              // it may only have been starting
+    if (on) mode_->setCurrentIndex(mode_->findData(int(AOP_KBD_ADAPTER)));
+}
+void RadioPanel::remoteTap(uint8_t mods, uint8_t usage)
+{
+    if (!remote_) mode_->setCurrentIndex(mode_->findData(int(AOP_KBD_ADAPTER)));
+    tap(mods, usage);
+}
+void RadioPanel::remoteKey(uint8_t usage, bool down) { keyEvent(usage, down); }
 
 void RadioPanel::tap(uint8_t mods, uint8_t usage)
 {
@@ -395,14 +417,22 @@ void RadioPanel::sendReport(const Rep &r, uint8_t mode)
     aop_kbd_report_t k{};
     k.mode = mode;
     k.set = uint8_t(set_->currentData().toInt());
+    if (!k.set && old_) k.set = 2;
     k.seq = seq_++;
     k.mods = r.mods;
     k.nkeys = uint8_t(std::min<int>(int(r.keys.size()), AOP_KBD_KEYS));
     for (int i = 0; i < k.nkeys; i++) k.keys[i] = r.keys[i];
     link_->send(AOP_NODE_RADIO, AOP_KBD_REPORT, &k, sizeof k);
     linkOn_ = mode != AOP_KBD_OFF;
-    if (linkOn_ && ++unanswered_ > 8)
+    ++unanswered_;
+    if (linkOn_ && !k.set && unanswered_ > 4) {
+        old_ = true;
+        note(tr("no answer: the ESP32 may be too old to find the PC's port out, trying AT / PS/2"));
+    }
+    if (linkOn_ && unanswered_ > 8) {
+        if (remote_) emit keyboardState(tr("The card's ESP32 does not answer: keys go nowhere"), false);
         kbd_->setText(tr("<span style='color:#FFB040'>No answer to the keys: the ESP32 needs firmware 0.2.0, or is not there.</span>"));
+    }
 }
 
 void RadioPanel::stopKeys()   // other mode or set: everything up, then off
@@ -495,7 +525,30 @@ int RadioPanel::selfTest()
     l.reps = R();
     w.set_->setCurrentIndex(w.set_->currentIndex() ? 0 : 1); run(40);
     check("keyboard type changed: released, then off", l.reps.size() == 2 && l.reps[1].mode == AOP_KBD_OFF);
-    w.set_->setCurrentIndex(w.set_->currentIndex() ? 0 : 1);
+    w.set_->setCurrentIndex(0); run(40);
+    // the test's link never answers: first "find out", then AT
+    w.setLink(&l);
+    w.mode_->setCurrentIndex(w.mode_->findData(int(AOP_KBD_ADAPTER)));
+    l.reps = R();
+    w.typeText("abc"); run(200);
+    check("the module finds the port out; no answer: AT", l.reps.size() == 6 && l.reps[0].set == 0 && l.reps[5].set == 2);
+    QString said;
+    bool good = false;
+    connect(&w, &RadioPanel::keyboardState, &w, [&](const QString &t, bool g) { said = t; good = g; });
+    w.remoteActive(true);
+    const auto status = [&w](uint8_t leds) {
+        aop_kbd_status_t s{};
+        s.link = AOP_KL_DELIVERED; s.leds = leds;
+        Frame f;
+        f.hdr = {};
+        f.hdr.type = AOP_KBD_STATUS; f.hdr.src = AOP_NODE_RADIO;
+        f.payload = QByteArray(reinterpret_cast<const char *>(&s), sizeof s);
+        w.onFrame(f);
+    };
+    status(0x48); check("XT port, module is the keyboard", good && said.contains("XT"));
+    status(0x88); check("AT port, module is the keyboard", good && said.contains("AT"));
+    status(0xA0); check("PC off", !good && said.contains("off"));
+    status(0x02); check("older module: still typing", good);
     w.setLink(nullptr);
     std::puts(bad ? "FAILED" : "all passed");
     std::fflush(stdout);

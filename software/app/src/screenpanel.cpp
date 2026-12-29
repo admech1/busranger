@@ -1,4 +1,5 @@
 #include "screenpanel.h"
+#include <QMouseEvent>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -6,12 +7,16 @@
 #include <QFileDialog>
 #include <QFontMetricsF>
 #include <QHBoxLayout>
-#include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
+#include <QToolButton>
 #include <QPainter>
 #include <QPushButton>
 #include <QSettings>
 #include <QVBoxLayout>
+#include <QDateTime>
+#include <QMessageBox>
+#include <QUdpSocket>
 #include <algorithm>
 #include <cstring>
 
@@ -45,10 +50,90 @@ const QRgb kPal[16] = {0xFF000000, 0xFF0000AA, 0xFF00AA00, 0xFF00AAAA, 0xFFAA000
 
 QChar ScreenView::glyph(uint8_t c) { return QChar(kCp437[c]); }
 
-ScreenView::ScreenView(QWidget *parent) : QWidget(parent)
+// ================================================================ the card's own picture, over Ethernet
+void PictureLink::run()
+{
+    QUdpSocket s;
+    s.bind(QHostAddress(QHostAddress::AnyIPv4), 0);
+    s.setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 8 << 20);
+    const QHostAddress to(ip_);
+    const QByteArray ask = QByteArray("ISA15SUB") + QByteArray(8, 0);
+    qint64 asked = 0;
+    char b[2048];
+    while (!stop_) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - asked > 2000) { asked = now; s.writeDatagram(ask, to, port_); }   // the card stops 5 s after the last one
+        if (!s.hasPendingDatagrams() && !s.waitForReadyRead(100)) continue;
+        QMutexLocker l(&lock_);
+        bool any = false;
+        for (int i = 0; i < 256 && s.hasPendingDatagrams(); i++) {
+            QHostAddress who;
+            const qint64 n = s.readDatagram(b, sizeof b, &who);
+            if (n > 0 && who.isEqual(to, QHostAddress::TolerantConversion)) any |= pic_.feed(reinterpret_cast<const uint8_t *>(b), size_t(n)) != 0;
+        }
+        if (any) { last_ = now; stamp_++; }
+    }
+}
+
+QImage PictureLink::picture(bool blink, bool cursor, QString *mode, uint32_t *lost)
+{
+    Et4000 copy;
+    { QMutexLocker l(&lock_); copy = pic_; }
+    std::vector<uint32_t> o;
+    int w, h;
+    copy.draw(o, w, h, blink, cursor);
+    *mode = QString::fromStdString(copy.mode());
+    *lost = copy.lost;
+    return QImage(reinterpret_cast<const uchar *>(o.data()), w, h, w * 4, QImage::Format_RGB32).copy();
+}
+
+ScreenView::ScreenView(QWidget *parent) : KeyPad(parent)
 {
     setMinimumSize(320, 240);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+}
+
+void ScreenView::setMouse(bool on) { mouse_ = on; hold(on && active()); }
+
+void ScreenView::hold(bool on)
+{
+    if (on == held_) return;
+    held_ = on;
+    setMouseTracking(on);
+    if (on) {
+        setCursor(Qt::BlankCursor);
+        grabMouse();
+        last_ = mapToGlobal(rect().center());
+        QCursor::setPos(last_);
+        jump_ = true;
+    } else {
+        releaseMouse();
+        unsetCursor();
+        emit mouseButtons(0);
+    }
+}
+
+// While the picture has the mouse, its pointer is hidden and put back into the middle whenever it comes near the edge.
+bool ScreenView::event(QEvent *e)
+{
+    const auto t = e->type();
+    if (held_ && (t == QEvent::MouseMove || t == QEvent::MouseButtonPress || t == QEvent::MouseButtonRelease || t == QEvent::MouseButtonDblClick)) {
+        auto *m = static_cast<QMouseEvent *>(e);
+        const QPoint at = m->globalPosition().toPoint(), mid = mapToGlobal(rect().center());
+        const int room = std::min(width(), height()) / 4;
+        const bool inside = (at - mid).manhattanLength() < room;
+        if (jump_ && inside) { jump_ = false; last_ = mid; }
+        if (!jump_) {                                 // else: moved before the pointer was put back
+            const QPoint d = at - last_;
+            last_ = at;
+            if (!d.isNull()) emit mouseMoved(d.x(), d.y());
+            if (!inside) { last_ = mid; jump_ = true; QCursor::setPos(mid); }
+        }
+        if (t != QEvent::MouseMove) emit mouseButtons(uint8_t((m->buttons() & Qt::LeftButton ? 1 : 0) | (m->buttons() & Qt::RightButton ? 2 : 0)));
+        e->accept();
+        return true;
+    }
+    return KeyPad::event(e);
 }
 
 QString ScreenView::text() const
@@ -77,6 +162,8 @@ void ScreenView::paintEvent(QPaintEvent *)
     if (a.width() * 3 > a.height() * 4) { const double w = a.height() * 4 / 3; a = QRectF((width() - w) / 2, 0, w, a.height()); }
     else { const double h = a.width() * 3 / 4; a = QRectF(0, (height() - h) / 2, a.width(), h); }
     p.fillRect(a, Qt::black);
+    struct Edge { QPainter &p; QRectF a; bool on; ~Edge() { if (on) { p.setPen(QPen(QColor(0x4C, 0xC3, 0x6A), 2)); p.setBrush(Qt::NoBrush); p.drawRect(a.adjusted(1, 1, -1, -1)); } } } edge{p, a, active()};
+    if (!img_.isNull()) { p.setRenderHint(QPainter::SmoothPixmapTransform, a.width() < 2 * img_.width()); p.drawImage(a, img_); return; }
     if (!msg_.isEmpty()) {
         p.setPen(QColor(0x8A, 0x90, 0x99));
         p.drawText(a.adjusted(30, 30, -30, -30), Qt::AlignCenter | Qt::TextWordWrap, msg_);
@@ -133,82 +220,171 @@ void ScreenView::paintEvent(QPaintEvent *)
     }
 }
 
-ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent, Qt::Window)
+ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
 {
     setWindowTitle(tr("Screen of the PC under test"));
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(8, 8, 8, 8);
-    auto *h = new QHBoxLayout;
+    topRow_ = new QWidget;
+    auto *h = new QHBoxLayout(topRow_);
+    h->setContentsMargins(0, 0, 0, 0);
     win_ = new QComboBox;
-    win_->addItem(tr("Colour card (B8000)"));
-    win_->addItem(tr("Mono card (B0000)"));
-    win_->setCurrentIndex(QSettings().value("screen/window", 0).toInt() ? 1 : 0);
+    win_->addItem(tr("Picture: automatic"));
+    win_->addItem(tr("Text of a mono card (B0000)"));
+    win_->addItem(tr("Text of a colour card (B8000)"));
+    win_->addItem(tr("Card's own graphics (Ethernet)"));
+    win_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    win_->setMinimumContentsLength(18);
+    win_->setToolTip(tr("Automatic: the card's own graphics if it is the video card, else the text of the ISA video card in the PC"));
+    win_->setCurrentIndex(std::clamp(QSettings().value("screen/source", 0).toInt(), 0, 3));
     h->addWidget(win_);
-    auto *copy = new QPushButton(tr("Copy text")), *save = new QPushButton(tr("Save picture...")), *clr = new QPushButton(tr("Clear"));
-    for (auto *b : {copy, save, clr}) { b->setAutoDefault(false); h->addWidget(b); }
-    top_ = new QCheckBox(tr("Always on top"));
-    top_->setChecked(QSettings().value("screen/top", false).toBool());
-    h->addWidget(top_);
+    auto *more = new QToolButton;
+    more->setText(tr("Picture tools"));
+    more->setPopupMode(QToolButton::InstantPopup);
+    auto *m = new QMenu(more);
+    m->addAction(tr("Copy text"), this, [this] { QApplication::clipboard()->setText(view_->text()); });
+    m->addAction(tr("Save picture..."), this, [this] {
+        const QPixmap g = view_->grab();
+        const QString fn = QFileDialog::getSaveFileName(this, tr("Save picture"), "screen.png", "PNG (*.png)");
+        if (!fn.isEmpty()) g.save(fn);
+    });
+    m->addAction(tr("Clear"), this, [this] { aop_scr_clear(&scr_); request(AOP_SCF_CLEAR); refresh(); });
+    m->addAction(tr("Full screen (F11)"), this, &ScreenPanel::fullScreenWanted);
+    more->setMenu(m);
+    h->addWidget(more);
+    gfxOn_ = new QCheckBox(tr("Card is the video card"));
+    gfxOn_->setToolTip(tr("The card shows the PC's picture itself (Tseng ET4000). Take other video cards out of the PC first. Needs a rev 15.1 or later card and the network cable."));
+    gfxOn_->setEnabled(false);
+    connect(gfxOn_, &QCheckBox::clicked, this, [this](bool on) {
+        gfxOn_->setChecked(!on);                      // the card's answer sets it
+        if (!link_ || QMessageBox::question(this, tr("Video card"), on ? tr("The test PC restarts, and from then on the card is its video card.\n\nIs every other video card out of the PC?")
+                                                                        : tr("The test PC then has no picture until it gets another video card. Go on?")) != QMessageBox::Yes) return;
+        const aop_gfx_cmd_t c{uint8_t(on ? AOP_GX_ON : AOP_GX_OFF), uint8_t(gfx_.flags & AOP_GXF_BUS8), 0};
+        link_->send(AOP_NODE_ISA, AOP_GFX_CMD, &c, sizeof c);
+    });
+    h->addWidget(gfxOn_);
     h->addStretch(1);
     info_ = new QLabel;
     info_->setObjectName("muted");
     h->addWidget(info_);
-    v->addLayout(h);
+    v->addWidget(topRow_);
     view_ = new ScreenView;
+    view_->setLetGoKey(0xE4);                         // right Ctrl
     view_->setScreen(&scr_, &regs_);
     v->addWidget(view_, 1);
+    keyRow_ = new QWidget;
+    auto *k = new QHBoxLayout(keyRow_);
+    k->setContentsMargins(0, 0, 0, 0);
+    kbd_ = new QLabel;
+    k->addWidget(kbd_, 1);
+    esc_ = new QCheckBox(tr("Esc goes to the PC"));
+    esc_->setToolTip(tr("Off: Esc is E-STOP, also while you type here. On: only the red button is E-STOP."));
+    connect(esc_, &QCheckBox::toggled, this, [this](bool on) { view_->setEscToPc(on || escFree_); setKeyboardState({}, true); });
+    k->addWidget(esc_);
+    const auto keyBtn = [&](const QString &t, uint8_t mods, uint8_t use) {
+        auto *b = new QPushButton(t);
+        b->setFocusPolicy(Qt::NoFocus);
+        connect(b, &QPushButton::clicked, this, [this, mods, use] { emit tapKeys(mods, use); });
+        k->addWidget(b);
+    };
+    keyBtn("Ctrl+Alt+Del", 5, 0x4C);
+    v->addWidget(keyRow_);
     foot_ = new QLabel;
-    foot_->setToolTip(tr("F11: full screen"));
     foot_->setStyleSheet("font-size:15px");
     foot_->setTextFormat(Qt::RichText);
     v->addWidget(foot_);
-    if (top_->isChecked()) setWindowFlag(Qt::WindowStaysOnTopHint, true);
+    connect(view_, &KeyPad::key, this, &ScreenPanel::key);
+    connect(view_, &ScreenView::mouseMoved, this, &ScreenPanel::mouseMoved);
+    connect(view_, &ScreenView::mouseButtons, this, &ScreenPanel::mouseButtons);
+    connect(view_, &KeyPad::activeChanged, this, [this](bool on) { view_->setMouse(view_->mouse()); emit keyboardTaken(on); setKeyboardState({}, true); setBare(bare_); });
     connect(win_, &QComboBox::currentIndexChanged, this, [this](int i) {
-        QSettings().setValue("screen/window", i);
+        QSettings().setValue("screen/source", i);
         aop_scr_clear(&scr_);
         request(AOP_SCF_RESEND);
         refresh();
     });
-    connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(view_->text()); });
-    connect(save, &QPushButton::clicked, this, [this] {
-        const QString fn = QFileDialog::getSaveFileName(this, tr("Save picture"), "screen.png", "PNG (*.png)");
-        if (!fn.isEmpty()) view_->grab().save(fn);
-    });
-    connect(clr, &QPushButton::clicked, this, [this] { aop_scr_clear(&scr_); request(AOP_SCF_CLEAR); refresh(); });
-    connect(top_, &QCheckBox::toggled, this, &ScreenPanel::setTop);
     // Many changes arrive in a burst: draw at most ~30 times a second
     paint_.setSingleShot(true);
     paint_.setInterval(33);
     connect(&paint_, &QTimer::timeout, this, &ScreenPanel::refresh);
+    connect(&picTimer_, &QTimer::timeout, this, &ScreenPanel::pictureTick);
+    picTimer_.start(16);
+    connect(&ask_, &QTimer::timeout, this, [this] { const aop_gfx_cmd_t c{AOP_GX_STATUS, 0, 0}; if (link_) link_->send(AOP_NODE_ISA, AOP_GFX_CMD, &c, sizeof c); });
+    ask_.start(2000);
+    setKeyboardState({}, true);
     refresh();
 }
 
-void ScreenPanel::setTop(bool on)
+void ScreenPanel::setBare(bool on)
 {
-    QSettings().setValue("screen/top", on);
-    const bool vis = isVisible();
-    setWindowFlag(Qt::WindowStaysOnTopHint, on);   // hides the window
-    if (vis) show();
+    bare_ = on;
+    topRow_->setVisible(!on);
+    foot_->setVisible(!on);
+    keyRow_->setVisible(!on || !view_->active());
+    layout()->setContentsMargins(on ? QMargins() : QMargins(8, 8, 8, 8));
+    setKeyboardState({}, true);
 }
 
-void ScreenPanel::keyPressEvent(QKeyEvent *e)
+void ScreenPanel::setEscFree(bool on)
 {
-    if (e->key() == Qt::Key_F11) { isFullScreen() ? showNormal() : showFullScreen(); return; }
-    if (e->key() == Qt::Key_Escape && isFullScreen()) { showNormal(); return; }
-    QWidget::keyPressEvent(e);
+    escFree_ = on;
+    esc_->setVisible(!on);
+    view_->setEscToPc(on || esc_->isChecked());
+}
+
+void ScreenPanel::takeKeyboard() { view_->setFocus(); view_->setActive(true); }
+
+void ScreenPanel::setKeyboardState(const QString &t, bool good)
+{
+    const bool on = view_->active();
+    kbd_->setText(!on ? tr("<span style='color:#8A9099'>Click into the picture to type on the test PC%1</span>").arg(bare_ ? tr(". F11 leaves full screen") : QString())
+                      : (t.isEmpty() ? tr("Typing on the test PC") : good ? t : "<span style='color:#FFB040'>" + t + "</span>") + tr(" &nbsp;<b>Right Ctrl</b> gives the keyboard back"));
+}
+
+bool ScreenPanel::wantsPicture() const { return link_ && !sim_ && (win_->currentIndex() == 3 || (win_->currentIndex() == 0 && haveGfx_ && gfx_.state == AOP_GXS_RUNNING)); }
+
+void ScreenPanel::pictureTick()
+{
+    const bool want = wantsPicture() && isVisible();
+    if (want != pic_.isRunning()) {
+        if (want) pic_.begin(QSettings().value("screen/address", "169.254.15.15").toString());
+        else { pic_.halt(); view_->setPicture({}); refresh(); }
+        stamp_ = 0;
+    }
+    if (!want) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - pic_.lastMs() > 3000) {
+        view_->setPicture({});
+        view_->setMessage(tr("Waiting for the picture from the card.\n\nIt comes over the card's network socket (%1), which needs a gigabit port on this computer.").arg(QSettings().value("screen/address", "169.254.15.15").toString()));
+        info_->clear();
+        return;
+    }
+    const int blink = int(now / 267);
+    if (pic_.stamp() == stamp_ && blink == blink_) return;
+    stamp_ = pic_.stamp();
+    blink_ = blink;
+    QString mode;
+    uint32_t lost;
+    view_->setPicture(pic_.picture(blink / 2 % 2 == 0, blink % 2 == 0, &mode, &lost));
+    info_->setText(mode + (lost ? tr(", %1 packets lost").arg(lost) : QString()));
 }
 
 void ScreenPanel::request(uint8_t extra)
 {
     aop_screen_cfg_t c{};
     c.flags = uint8_t(AOP_SCF_SEND | extra);
-    c.window = uint8_t(win_->currentIndex());
+    c.window = uint8_t(win_->currentIndex() == 1);
     if (link_) link_->send(AOP_NODE_ISA, AOP_SCREEN_CFG, &c, sizeof c);
 }
 
 void ScreenPanel::setLink(Link *l)
 {
     link_ = l;
+    haveGfx_ = false;
+    gfx_ = {};
+    gfxOn_->setEnabled(false);
+    gfxOn_->setChecked(false);
+    view_->setActive(false);
     sim_ = qobject_cast<SimLink *>(l) != nullptr;
     setWindowTitle(sim_ ? tr("SIMULATED - screen of the PC under test") : tr("Screen of the PC under test"));
     if (l) {
@@ -226,11 +402,19 @@ void ScreenPanel::setLink(Link *l)
 void ScreenPanel::onFrame(const Frame &f)
 {
     const auto *p = reinterpret_cast<const uint8_t *>(f.payload.constData());
+    if (f.hdr.type == AOP_GFX_STATUS) {
+        if (f.payload.size() < int(sizeof gfx_)) return;
+        std::memcpy(&gfx_, p, sizeof gfx_);
+        haveGfx_ = true;
+        gfxOn_->setEnabled(gfx_.state != AOP_GXS_NO_DESIGN);
+        gfxOn_->setChecked(gfx_.state == AOP_GXS_RUNNING);
+        return;
+    }
     if (f.hdr.type == AOP_SCREEN_REGS && f.payload.size() >= int(sizeof regs_)) {
         std::memcpy(&regs_, p, sizeof regs_);
         haveRegs_ = true;
     } else if (f.hdr.type == AOP_SCREEN_DATA && f.payload.size() >= int(sizeof(aop_screen_hdr_t))) {
-        if (p[0] != uint8_t(win_->currentIndex())) return;   // still on its way from before the switch
+        if (p[0] != uint8_t(win_->currentIndex() == 1)) return;   // still on its way from before the switch
         if (aop_scr_apply(&scr_, p, size_t(f.payload.size())) <= 0) return;
     } else return;
     if (!paint_.isActive()) paint_.start();
@@ -241,6 +425,8 @@ void ScreenPanel::onReset(bool asserted) { reset_ = asserted; if (!paint_.isActi
 
 void ScreenPanel::refresh()
 {
+    foot_->setText(QString("<b style='color:#FFC94D'>%1</b>&nbsp; %2").arg(post_ < 0 ? tr("POST --") : tr("POST %1").arg(post_, 2, 16, QChar('0')).toUpper(), postText_.toHtmlEscaped()) +
+                   (reset_ ? tr(" &nbsp; RESET") : QString()) + (sim_ ? tr(" &nbsp;&nbsp; <span style='color:#8A9099'>SIMULATED PC, not a real capture</span>") : QString()));
     int chars = 0, cols = 0;
     for (uint32_t i = 0; i < AOP_SCR_BYTES; i += 2) { chars += aop_scr_known(&scr_, i); cols += aop_scr_known(&scr_, i + 1); }
     const bool colours = chars && cols * 2 >= chars;   // a 16-bit card gives a few stray colour bytes only. Half: TO CHECK
@@ -255,9 +441,8 @@ void ScreenPanel::refresh()
                                          "does not use the ISA slot. What was on the screen before the ISA card started is missing until the PC draws it again."));
     else view_->setMessage({});
     view_->setColours(colours);
+    if (wantsPicture()) return;                       // pictureTick writes the rest
     info_->setText(chars ? tr("%1 x %2 text, %3").arg(g.cols).arg(g.rows).arg(colours ? tr("colours") : tr("no colours seen")) : QString());
     info_->setToolTip(colours ? QString() : tr("A 16-bit video card gets the colours on the 16-bit part of the slot, which the Rev 2.17 card does not read."));
-    foot_->setText(QString("<b style='color:#FFC94D'>%1</b>&nbsp; %2").arg(post_ < 0 ? tr("POST --") : tr("POST %1").arg(post_, 2, 16, QChar('0')).toUpper(), postText_.toHtmlEscaped()) +
-                   (reset_ ? tr(" &nbsp; RESET") : QString()) + (sim_ ? tr(" &nbsp;&nbsp; <span style='color:#8A9099'>SIMULATED PC, not a real capture</span>") : QString()));
     view_->update();
 }

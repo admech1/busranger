@@ -146,7 +146,7 @@ void Simulator::radioCmd(const aop_hdr_t *hdr, const uint8_t *payload)
         s.seq = r.seq;
         s.link = r.mode == AOP_KBD_TEST ? AOP_KL_TEST : r.mode == AOP_KBD_ADAPTER ? AOP_KL_NO_ADAPTER : AOP_KL_OFF;
         if (r.mode == AOP_KBD_TEST)
-            s.ncodes = uint8_t(aop_kbd_update(&simKbd_, r.set, r.mods, r.keys, std::min<size_t>(r.nkeys, AOP_KBD_KEYS), s.codes, sizeof s.codes));
+            s.ncodes = uint8_t(aop_kbd_update(&simKbd_, r.set ? r.set : 2, r.mods, r.keys, std::min<size_t>(r.nkeys, AOP_KBD_KEYS), s.codes, sizeof s.codes));
         else simKbd_ = {};
         answer(AOP_KBD_STATUS, &s, sizeof s);
         break;
@@ -155,9 +155,75 @@ void Simulator::radioCmd(const aop_hdr_t *hdr, const uint8_t *payload)
     }
 }
 
+// The BIOS module with a made-up BIOS chip on the ROM cable.
+void Simulator::romCmd(const aop_hdr_t *hdr, const uint8_t *payload)
+{
+    aop_romemu_status_t &s = simRom_;
+    const bool pcOn = state_ != AOP_PS_IDLE;
+    s.err = AOP_RX_OK;
+    if (hdr->type == AOP_ROMEMU_CMD) {
+        aop_romemu_cmd_t c{};
+        std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+        if (c.op == AOP_RE_DUMP) {
+            if (pcOn) s.err = AOP_RX_PC_ON;
+            else {
+                QByteArray d(65536, char(0xFF));
+                const QByteArray t = "SIMULATED PC  BIOS v1.00";
+                for (int i = 0; i < 40000; i++) d[i] = char((i * 7 + (i >> 5)) & 0xFF);
+                d.replace(0xE000, t.size(), t);
+                const char end[] = "\xEA\x5B\xE0\x00\xF0" "12/29/26";
+                d.replace(0xFFF0, 13, QByteArray(end, 13));
+                simChip_.clear();
+                while (simChip_.size() < int(c.size)) simChip_ += d;   // a smaller chip shows several times
+                simChip_ = simChip_.right(int(c.size));
+            }
+        }
+        if (c.op == AOP_RE_CONFIG) {
+            if (s.state != AOP_RS_IDLE) s.err = AOP_RX_BUSY;
+            else if (c.size < 8192 || c.size > AOP_ROMEMU_MAX || (c.size & (c.size - 1))) s.err = AOP_RX_SIZE;
+            else { simChip_ = QByteArray(int(c.size), 0); s.kind = c.kind; s.flags = c.flags; s.sector_log2 = c.sector_log2; s.mfr = c.mfr; s.dev = c.dev; }
+        }
+        if (c.op == AOP_RE_ARM) {
+            if (aop_crc32(reinterpret_cast<const uint8_t *>(simChip_.constData()), size_t(simChip_.size()), 0) != c.crc32) s.err = AOP_RX_CRC;
+            else s.state = AOP_RS_WAIT;
+        }
+        if (c.op == AOP_RE_DISARM) s.state = AOP_RS_IDLE;
+        if (c.op == AOP_RE_SAVE) s.saved = 1;
+        if (c.op == AOP_RE_LOAD) s.err = AOP_RX_NO_IMAGE;
+    } else if (hdr->type == AOP_ROMEMU_DATA && hdr->len > 4) {
+        uint32_t o;
+        std::memcpy(&o, payload, 4);
+        if (o + hdr->len - 4u <= uint32_t(simChip_.size())) {
+            simChip_.replace(int(o), hdr->len - 4, reinterpret_cast<const char *>(payload) + 4, hdr->len - 4);
+            const uint8_t ok = 0;
+            emitFrame(AOP_NODE_BIOS, AOP_ACK, &ok, 1, AOP_F_RESPONSE, hdr->seq);
+            return;
+        }
+        s.err = AOP_RX_SIZE;
+    } else if (hdr->type == AOP_ROMEMU_READ && hdr->len >= sizeof(aop_romemu_read_t)) {
+        aop_romemu_read_t r;
+        std::memcpy(&r, payload, sizeof r);
+        if (r.len && r.len <= 1008 && r.offset + r.len <= uint32_t(simChip_.size())) {
+            QByteArray p(4, 0);
+            std::memcpy(p.data(), &r.offset, 4);
+            p += simChip_.mid(int(r.offset), int(r.len));
+            emitFrame(AOP_NODE_BIOS, AOP_ROMEMU_DATA, p.constData(), uint16_t(p.size()), AOP_F_RESPONSE, hdr->seq);
+            return;
+        }
+        s.err = AOP_RX_NO_IMAGE;
+    } else return;
+    if (s.state == AOP_RS_WAIT && pcOn) s.state = AOP_RS_ON;
+    if (s.state == AOP_RS_ON && !pcOn) s.state = AOP_RS_WAIT;
+    s.socket_mv = pcOn ? 5010 : 0;
+    s.size = uint32_t(simChip_.size());
+    s.crc32 = aop_crc32(reinterpret_cast<const uint8_t *>(simChip_.constData()), size_t(simChip_.size()), 0);
+    emitFrame(AOP_NODE_BIOS, AOP_ROMEMU_STATUS, &s, sizeof s, AOP_F_RESPONSE, hdr->seq);
+}
+
 void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
 {
     if (hdr->dst == AOP_NODE_RADIO) { radioCmd(hdr, payload); return; }
+    if (hdr->dst == AOP_NODE_BIOS) { romCmd(hdr, payload); return; }
     switch (hdr->type) {
     case AOP_DEVICE_INFO: {
         aop_device_info_t isa{}, sense{};
@@ -278,6 +344,23 @@ void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
         emitFrame(AOP_NODE_SENSE, AOP_THRESHOLDS, &t, sizeof t, AOP_F_RESPONSE, hdr->seq);
         break;
     }
+    case AOP_TEMP_LIMITS: {   // like the firmware: used at once, stored when the PC side is off
+        aop_temp_limits_t l{};
+        std::memcpy(&l, payload, hdr->len < sizeof l ? hdr->len : sizeof l);
+        uint8_t refused = 0;
+        if (l.cmd == 1) {
+            const bool ok = l.board_c10 >= AOP_TL_BOARD_MIN && l.board_c10 <= AOP_TL_BOARD_MAX &&
+                            (l.probe_c10 == AOP_TEMP_NONE || (l.probe_c10 >= AOP_TL_PROBE_MIN && l.probe_c10 <= AOP_TL_PROBE_MAX));
+            if (ok && (l.options & AOP_TLO_SET)) simLim_.options = l.options & AOP_TLO_LOST_OFF;
+            if (ok) { simLim_.board_c10 = l.board_c10; simLim_.probe_c10 = l.probe_c10; simLim_.state = AOP_TLS_VALID | AOP_TLS_PENDING; simHot_ = 0; }
+            else refused = AOP_TLS_REFUSED;
+        }
+        if ((simLim_.state & AOP_TLS_PENDING) && (state_ == AOP_PS_IDLE || state_ == AOP_PS_TRIPPED)) simLim_.state = AOP_TLS_VALID | AOP_TLS_STORED;
+        l = simLim_;
+        l.state |= refused | AOP_TLS_OPTIONS;
+        emitFrame(AOP_NODE_SENSE, AOP_TEMP_LIMITS, &l, sizeof l, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
     case AOP_CROWBAR_CFG: {
         aop_crowbar_cfg_t c{};
         std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
@@ -369,15 +452,129 @@ void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
         aop_fw_status_t st{};
         if (hdr->type == AOP_FW_BEGIN && hdr->len >= sizeof(aop_fw_begin_t)) {
             aop_fw_begin_t b; std::memcpy(&b, payload, sizeof b);
+            simUp_ = b;
+            simImg_.clear();
             upSize_ = b.target == 1 ? b.size : 0;
-            if (!upSize_) st.status = AOP_FWS_BAD_SIZE;
+            if (b.target == 2 ? b.size != AOP_GFX_BIOS_SIZE : !upSize_) st.status = AOP_FWS_BAD_SIZE;
         } else if (hdr->type == AOP_FW_CHUNK && hdr->len >= 4) {
             std::memcpy(&st.offset, payload, 4);
+            if (simUp_.target == 2) {
+                if (st.offset != uint32_t(simImg_.size())) st.status = AOP_FWS_BAD_OFFSET;
+                else simImg_.append(reinterpret_cast<const char *>(payload) + 4, hdr->len - 4);
+            }
+        } else if (hdr->type == AOP_FW_END && simUp_.target == 2) {
+            if (aop_crc32(reinterpret_cast<const uint8_t *>(simImg_.constData()), size_t(simImg_.size()), 0) != simUp_.crc32) st.status = AOP_FWS_CRC_ERR;
+            else { simGfx_.size = simUp_.size; simGfx_.crc32 = simUp_.crc32; }
         } else if (hdr->type == AOP_FW_END) {
             slotSize_[slotSeq_ % 2 ? 0 : 1] = upSize_;
             slotSeq_++;
         }
         emitFrame(AOP_NODE_ISA, AOP_FW_STATUS, &st, sizeof st, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_GFX_CMD: {
+        aop_gfx_cmd_t c{};
+        std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+        const bool pcOn = state_ == AOP_PS_RUNNING;
+        simGfx_.err = AOP_GXE_OK;
+        if (c.op == AOP_GX_ON) { if (simGfx_.size) simGfx_.flags |= AOP_GXF_ON; else simGfx_.err = AOP_GXE_NO_IMAGE; }
+        if (c.op == AOP_GX_OFF) simGfx_.flags = 0;
+        simGfx_.state = !pcOn ? AOP_GXS_NO_DESIGN : simGfx_.flags & AOP_GXF_ON ? AOP_GXS_RUNNING : AOP_GXS_OFF;
+        emitFrame(AOP_NODE_ISA, AOP_GFX_STATUS, &simGfx_, sizeof simGfx_, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_STREAM_CFG: {   // the network and the second USB port, as if both were plugged in
+        aop_stream_status_t s{};
+        if (hdr->len >= sizeof(aop_stream_cfg_t)) {
+            aop_stream_cfg_t c;
+            std::memcpy(&c, payload, sizeof c);
+            if (c.flags & AOP_STF_IP) { std::memcpy(simIp_, c.ip, 4); simPort_ = c.port; }
+        }
+        s.gateware = state_ == AOP_PS_RUNNING ? 6 : 0;
+        s.usb = 3; s.net = 0x0F;
+        const uint8_t mac[6] = {0x02, 0x15, 0x15, 0x15, 0x15, 0x15};
+        std::memcpy(s.mac, mac, 6); std::memcpy(s.ip, simIp_, 4);
+        s.port = simPort_;
+        emitFrame(AOP_NODE_ISA, AOP_STREAM_STATUS, &s, sizeof s, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_SLOT_CFG: case AOP_DISK_MOUNT: {   // floppy drives: the simulated PC reads the boot sector and the folder when it starts DOS
+        if (hdr->type == AOP_DISK_MOUNT && hdr->len >= sizeof(aop_disk_mount_t)) {
+            aop_disk_mount_t m;
+            std::memcpy(&m, payload, sizeof m);
+            if (m.unit < 2) simDisk_[m.unit] = m;
+        } else if (hdr->len >= sizeof(aop_slot_cfg_t)) std::memcpy(&simSlot_.cfg, payload, sizeof simSlot_.cfg);
+        const bool pcOn = state_ == AOP_PS_RUNNING;
+        simSlot_.err = hdr->len && !pcOn ? AOP_SE_NO_DESIGN : AOP_SE_OK;
+        if (!hdr->len && !pcOn) simSlot_.err = AOP_SE_NO_DESIGN;
+        simSlot_.running = pcOn && simSlot_.cfg.devices;
+        simSlot_.com_lines = pcOn && (simSlot_.cfg.options & AOP_SO_MOUSE) && postIdx_ >= postSeq_.size() ? 3 : 0;   // its DOS loads a mouse driver
+        emitFrame(AOP_NODE_ISA, AOP_SLOT_STATUS, &simSlot_, sizeof simSlot_, 0, hdr->seq);
+        break;
+    }
+    case AOP_MOUSE: {
+        aop_mouse_t m;
+        if (hdr->len < sizeof m || !(simSlot_.cfg.options & AOP_SO_MOUSE)) break;
+        std::memcpy(&m, payload, sizeof m);
+        mouseX += m.dx; mouseY += m.dy; mouseB |= m.buttons;
+        break;
+    }
+    case AOP_SLOT_SAVE:
+        if (hdr->len) saved = payload[0];
+        emitFrame(AOP_NODE_ISA, AOP_SLOT_STATUS, &simSlot_, sizeof simSlot_, AOP_F_RESPONSE, hdr->seq);
+        break;
+    case AOP_SLOT_COM: {   // the simulated PC sends back what it gets
+        const bool run = state_ == AOP_PS_RUNNING && (simSlot_.cfg.devices & AOP_SD_COM);
+        const aop_slot_com_t c{uint16_t(run ? 200 : 0)};
+        QByteArray p(reinterpret_cast<const char *>(&c), sizeof c);
+        if (run && hdr->len > sizeof c) p += QByteArray(reinterpret_cast<const char *>(payload) + sizeof c, int(hdr->len - sizeof c)).replace("\r", "\r\n");
+        emitFrame(AOP_NODE_ISA, AOP_SLOT_COM, p.constData(), uint16_t(p.size()), AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_HDD_MOUNT: {
+        simHdd_.err = AOP_HE_OK;
+        if (hdr->len >= sizeof(aop_hdd_mount_t)) {
+            aop_hdd_mount_t m;
+            std::memcpy(&m, payload, sizeof m);
+            if ((m.flags & AOP_HF_PRESENT) && (!m.cyls || m.cyls > 1024 || !m.heads || !m.spt || m.sectors < uint32_t(m.cyls) * m.heads * m.spt)) simHdd_.err = AOP_HE_BAD;
+            else if (simHdd_.in_use && m.id != simHdd_.disk.id) simHdd_.err = AOP_HE_IN_USE;
+            else simHdd_.disk = m;
+        }
+        simHdd_.running = state_ == AOP_PS_RUNNING && (simSlot_.cfg.devices & AOP_SD_HDD);
+        emitFrame(AOP_NODE_ISA, AOP_HDD_STATUS, &simHdd_, sizeof simHdd_, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_HDD_DATA: case AOP_HDD_DONE: {
+        aop_hdd_data_t d;
+        if (hdr->len < sizeof d) break;
+        std::memcpy(&d, payload, sizeof d);
+        if (d.status) simHdd_.errors++; else hdr->type == AOP_HDD_DONE ? simHdd_.writes++ : simHdd_.reads++;
+        simHdd_.last_lba = d.lba;
+        if (hdr->type == AOP_HDD_DATA && d.lba == 63 && !d.status && hdr->len >= sizeof d + 512) simSec_ = QByteArray(reinterpret_cast<const char *>(payload) + sizeof d, 512);
+        break;
+    }
+    case AOP_DISK_DATA: {
+        aop_disk_data_t d;
+        if (hdr->len < sizeof d) break;
+        std::memcpy(&d, payload, sizeof d);
+        if (d.status) simSlot_.errors++; else simSlot_.reads++;
+        break;
+    }
+    case AOP_ISA_PWR_BTN: {
+        aop_isa_pwr_btn_t c{};
+        std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+        aop_isa_pwr_status_t s{0, uint8_t(c.flags & AOP_PBF_LEAD_MOVED ? AOP_PBE_OK : AOP_PBE_NO_OUTPUT), c.ms};
+        s.pressed = !s.err && c.ms;
+        emitFrame(AOP_NODE_ISA, AOP_ISA_PWR_STATUS, &s, sizeof s, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_TRIG_CFG: {
+        aop_trig_status_t s{};
+        std::memcpy(&s.cfg, payload, hdr->len < sizeof s.cfg ? hdr->len : sizeof s.cfg);
+        s.supported = 1;
+        s.levels = AOP_TRL_CLOCK | AOP_TRL_PROBE | AOP_TRL_PULSING;
+        s.clk_hz = 14318180;
+        emitFrame(AOP_NODE_ISA, AOP_TRIG_STATUS, &s, sizeof s, AOP_F_RESPONSE, hdr->seq);
         break;
     }
     case AOP_ISA_RESET_REQ:
@@ -606,11 +803,54 @@ void Simulator::screenTick(uint64_t t)
     while (scrSend_ && (n = aop_scr_take(&simScr_, 0, b, sizeof b)) != 0) emitFrame(AOP_NODE_ISA, AOP_SCREEN_DATA, b, uint16_t(n));
 }
 
+// The simulated PC uses drive A like DOS would: start-up sectors, then a look at files now and then. It never writes.
+void Simulator::diskTick(uint64_t t)
+{
+    if (state_ != AOP_PS_RUNNING || !(simSlot_.cfg.devices & AOP_SD_FLOPPY) || postIdx_ < postSeq_.size()) { simLba_ = 0; return; }
+    if (t < nextDisk_) return;
+    const aop_disk_mount_t &m = simDisk_[0];
+    if (!(m.flags & AOP_DF_PRESENT)) { simSlot_.motors = 0; nextDisk_ = t + 300000; return; }
+    const int all = m.cyls * m.heads * m.spt;
+    int lba = simLba_ < 60 ? simLba_ : 33 + int(QRandomGenerator::global()->bounded(uint32_t(all - 33)));
+    simLba_++;
+    simSlot_.motors = 1;
+    simSlot_.cyl[0] = uint8_t(lba / (m.heads * m.spt));
+    const aop_disk_read_t r{0, uint8_t(std::min({3, all - lba, m.spt - lba % m.spt})), uint16_t(lba)};
+    emitFrame(AOP_NODE_ISA, AOP_DISK_READ, &r, sizeof r);
+    nextDisk_ = t + (simLba_ < 60 ? 60000 : simLba_ % 12 ? 90000 : 4000000);
+}
+
+// The simulated PC starts from the hard disk: partition table, boot sector, folder, some files; then a read now and then. It writes the boot sector
+// back once, unchanged, so that writing is tried too.
+void Simulator::hddTick(uint64_t t)
+{
+    if (state_ != AOP_PS_RUNNING || !(simSlot_.cfg.devices & AOP_SD_HDD) || postIdx_ < postSeq_.size()) { simHddLba_ = 0; simHdd_.in_use = 0; simSec_.clear(); return; }
+    const aop_hdd_mount_t &m = simHdd_.disk;
+    if (t < nextHdd_ || !(m.flags & AOP_HF_PRESENT)) return;
+    simHdd_.in_use = 1;
+    const uint32_t all = uint32_t(m.cyls) * m.heads * m.spt;
+    if (simHddLba_ == 30 && simSec_.size() == 512 && !(m.flags & AOP_HF_READONLY)) {
+        aop_hdd_data_t d{};
+        d.lba = 63;
+        const QByteArray p = QByteArray(reinterpret_cast<const char *>(&d), sizeof d) + simSec_;
+        emitFrame(AOP_NODE_ISA, AOP_HDD_WRITE, p.constData(), uint16_t(p.size()));
+    } else {
+        aop_hdd_read_t r{};
+        r.lba = simHddLba_ == 0 ? 0 : simHddLba_ < 30 ? 63 + (simHddLba_ - 1) * 8 : 63 + QRandomGenerator::global()->bounded(all - 63 - 8);
+        r.count = simHddLba_ == 0 ? 1 : 8;
+        emitFrame(AOP_NODE_ISA, AOP_HDD_READ, &r, sizeof r);
+    }
+    simHddLba_++;
+    nextHdd_ = t + (simHddLba_ < 40 ? 50000 : simHddLba_ % 10 ? 70000 : 3000000);
+}
+
 void Simulator::tick()
 {
     const uint64_t t = now();
     snapshotTick(t);
     screenTick(t);
+    diskTick(t);
+    hddTick(t);
     const uint64_t inState = t - tStateChange_;
     auto enter = [&](int st) { state_ = st; tStateChange_ = t; sendState(); };
 
@@ -724,6 +964,28 @@ void Simulator::tick()
         st.card_feed_mv = uint16_t(4960 + noise(10)); st.vdda_mv = 3301; st.flash_id = 0xEF4018;
         if (state_ == AOP_PS_RUNNING) { st.pg_hold_ms = 412; st.pg_release_cause = 1; }
         emitFrame(AOP_NODE_SENSE, AOP_SENSE_STATUS, &st, sizeof st);
+        const bool pcOn = state_ != AOP_PS_IDLE && state_ != AOP_PS_TRIPPED && state_ != AOP_PS_OFF_WAIT;
+        simWarm_ += ((pcOn ? 1.0 : 0.0) - simWarm_) * 0.1;
+        if (!pcOn && (simLim_.state & AOP_TLS_PENDING)) simLim_.state = AOP_TLS_VALID | AOP_TLS_STORED;
+        struct { aop_temp_sensors_t h; aop_temp_sensor_t s[2]; } ts{};   // two sensors: one on the processor, one in the air
+        static const uint8_t rom[2][8] = {{0x28, 0xFF, 0x4B, 0x79, 0xA2, 0x16, 0x03, 0x7E}, {0x28, 0x1C, 0x90, 0x5D, 0x0C, 0x00, 0x00, 0x7B}};
+        ts.h.ts_us = t; ts.h.count = 2; ts.h.lim = simLim_; ts.h.lim.state |= AOP_TLS_OPTIONS;
+        ts.s[1].c10 = int16_t(265 + 215 * simWarm_ + noise(2));
+        ts.s[0].c10 = int16_t(238 + 40 * simWarm_ + noise(1));
+        std::memcpy(ts.s[1].rom, rom[0], 8); std::memcpy(ts.s[0].rom, rom[1], 8);
+        if (simLost_) { ts.s[1].c10 = AOP_TEMP_NONE; ts.s[1].flags = AOP_TSF_LOST; }
+        bool hot = false;
+        for (auto &p : ts.s) if (p.c10 != AOP_TEMP_NONE && simLim_.probe_c10 != AOP_TEMP_NONE && p.c10 >= simLim_.probe_c10) { p.flags = AOP_TSF_OVER; hot = true; }
+        simHot_ = hot ? uint8_t(simHot_ < 9 ? simHot_ + 1 : 9) : 0;
+        emitFrame(AOP_NODE_SENSE, AOP_TEMP_SENSORS, &ts, sizeof ts);
+        const int bd = std::max(st.temp_c10[0], st.temp_c10[1]);
+        if (pcOn && (simHot_ >= 2 || bd >= simLim_.board_c10)) {
+            logText(AOP_NODE_SENSE, simHot_ >= 2 ? "OVER-TEMPERATURE: a DS18B20 is at its limit - all rails off" : "OVER-TEMPERATURE: a board sensor is at its limit - all rails off");
+            trip(-1, 10, simHot_ >= 2 ? std::max(ts.s[0].c10, ts.s[1].c10) : bd);
+        } else if (pcOn && simLost_ && (simLim_.options & AOP_TLO_LOST_OFF) && simLim_.probe_c10 != AOP_TEMP_NONE) {
+            logText(AOP_NODE_SENSE, "TEMPERATURE SENSOR 28-0316a2794bff STOPPED ANSWERING (set to switch the PC off)");
+            trip(-1, 10, AOP_TEMP_NONE);
+        }
         aop_link_stats_t ls{};
         ls.ts_us = t; ls.usb_speed = 1; ls.cat6_up = 1; ls.cat6_baud = 2000000;
         ls.cat6_frames_ok = framesTx_ / 3; ls.cat6_rtt_us = uint16_t(380 + noise(40));

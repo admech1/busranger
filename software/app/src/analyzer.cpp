@@ -202,6 +202,10 @@ LogicAnalyzer::LogicAnalyzer(QWidget *parent) : QWidget(parent, Qt::Window)
     ctl2->addWidget(new QLabel(tr("<span style='color:#8A9099'>Triggered capture of pins SA/SD/strobes is lossless in FPGA "
                                   "block RAM (8192 changes).</span>")));
     ctl2->addStretch();
+    auto *plain = new QCheckBox(tr("In plain words (later)"));
+    plain->setToolTip(tr("Not working yet. For example \"COM1 set to 9600 baud\" or \"floppy motor on\" next to each cycle."));
+    plain->setEnabled(false);
+    ctl2->addWidget(plain);
     rv->addLayout(ctl2);
     view_ = new LogicView;
     auto *sa = new QScrollArea;
