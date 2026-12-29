@@ -4,7 +4,7 @@ This is the desktop app and the host Python scripts for the Bus Ranger card. It 
 
 The desktop app is version 0.20.2. It is C++17 with Qt 6, and it builds on Windows and Linux. The scripts in `tools` are Python 3.
 
-On Windows, you can download a ready-to-run zip from [Releases](https://github.com/admech1/busranger/releases/latest); its version may be older than this source. You can also build the app from the source here.
+On Windows, you can download app 0.20.2 ready to run from [Releases](https://github.com/admech1/busranger/releases/latest). You can also build the app from the source here.
 
 ## Try it without the card
 

@@ -33,19 +33,17 @@ The rev 21.5 ISA card is now being made and has not been tested yet. The rev 15.
 | 🔌 | Wired on the board, no software yet |
 | 📋 | Planned idea, nothing written yet |
 
-Host software, desktop app 0.20.2 and the Python scripts, is in [software/](software/). It is a work in progress. The ready-made Windows download in [Releases](https://github.com/admech1/busranger/releases/latest) is still the older 0.12.1. See [software/README.md](software/README.md) for how to build it.
+Host software, desktop app 0.20.2 and the Python scripts, is in [software/](software/). It is a work in progress. The app ready to run on Windows is in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for how to build it.
 
 ## Try the desktop app without hardware
 
-This is the new desktop app, 0.20.2. For now, [build it from the source](software/README.md#build-the-desktop-app), on Windows or Linux. The ready-made Windows download in [Releases](https://github.com/admech1/busranger/releases/latest) is still the older 0.12.1, which looks different.
-
-Start `atxovp`. Leave the box at the top left on "Simulated rig", press Connect, then PC on (top right).
+Download `BUSRANGER-app-0.20.2-windows-x64.zip` from [Releases](https://github.com/admech1/busranger/releases/latest), unzip the whole folder and start `atxovp.exe`. Leave the box at the top left on "Simulated rig", press Connect, then PC on (top right).
 
 The simulated PC boots into DOS: its text screen, POST codes with their meanings, the detected BIOS and the supply voltages are shown. Tick what you want to see in the list on the left. Panels can be side by side, in tabs or in their own windows. Floppy and hard disk images can be made from your own files, and BIOS files can be compared. Use the Simulator menu to inject faults.
 
 This is a test version. Parts marked "(later)" or "not working yet" only show where a feature will be. All measurements and the PC screen are made up. It has not been used with a real rev 21.5 card, because the first ones are still being made.
 
-The ready-made download is for Windows 10/11, 64-bit. It is not signed, so Windows may ask you to confirm the first start.
+Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to confirm the first start. You can also [build it from the source](software/README.md#build-the-desktop-app), on Windows or Linux.
 
 | Screen, POST codes, power and voltages (Simulated rig) | Screen, keyboard and mouse, floppy and hard disk |
 |---|---|
