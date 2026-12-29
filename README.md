@@ -16,15 +16,15 @@
 |---|---|---|
 | ![ATX Sense board rev 1](images/atx-sense-rev1.jpg) | ![ATX Sense board rev 1 rear](images/atx-sense-rev1-rear.jpg) | ![ATX Sense board rev 15.4 — 3D view](images/atx-sense-rev15.4-3d.png) |
 
-Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot, and for testing other ISA cards such as sound, graphics and I/O cards. The kit is the ISA Debug Card (rev 18.3), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules. The ISA Debug Card is a 6-layer ENIG PCB with filled and capped via-in-pad (POFV) for CSG324 BGA fanout.
+Open hardware for monitoring, driving and recovering vintage x86 PCs from the ISA slot, and for testing other ISA cards such as sound, graphics and I/O cards. The kit is the ISA Debug Card (rev 21.5), the ATX Sense board (rev 15.4), the keyboard module, the BIOS ROM adaptors and the floppy modules. The ISA Debug Card is a 6-layer ENIG PCB with filled and capped via-in-pad (POFV) for CSG324 BGA fanout.
 
 The ISA Debug Card and the ATX Sense board each work on their own: use the card alone in an ISA PC, or the sense board alone with a 20-pin ATX or AT P8/P9 supply, or link them over Cat6 to share power data, time sync and control.
 
-None of these revisions has been built yet. Features are marked:
+The rev 21.5 ISA card is now being made and has not been tested yet. The rev 15.4 sense board has not been built yet. Features are marked:
 
 | Mark | Meaning |
 |---|---|
-| ✅ | Worked on real hardware (older rev 2.17 card, not yet repeated on rev 18.3). "(rev 2.17)" after a tick is a reminder that the newer card still needs its own check |
+| ✅ | Worked on real hardware (older rev 2.17 card, not yet repeated on rev 21.5). "(rev 2.17)" after a tick is a reminder that the newer card still needs its own check |
 | 🧪 | Written and tested in simulation or on a PC |
 | 🔌 | Wired on the board, no software yet |
 | 📋 | Planned idea, nothing written yet |
@@ -35,7 +35,7 @@ Host software, desktop app 0.12.1 and the Python scripts, is in [software/](soft
 
 Download `ISA-Sentinel-demo-0.12.1-windows-x64.zip` from [Releases](https://github.com/admech1/busranger/releases/latest), unzip it and start `atxovp.exe`. Leave Source on "Simulated rig", press Connect, then Power ON.
 
-You will see simulated supply rails, POST codes with their meanings, the detected BIOS and the text screen of a simulated PC as it boots into DOS. Use the Simulator menu to inject faults. All values and the PC screen are made up. This demo has not been used with a real rev 18.3 card, because none has been built yet.
+You will see simulated supply rails, POST codes with their meanings, the detected BIOS and the text screen of a simulated PC as it boots into DOS. Use the Simulator menu to inject faults. All values and the PC screen are made up. This demo has not been used with a real rev 21.5 card, because the first ones are still being made.
 
 Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to confirm the first start. To build it yourself, on Windows or Linux, see [software/app/README.md](software/app/README.md).
 
