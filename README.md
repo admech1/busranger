@@ -53,12 +53,31 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 |---|
 | ![BUSRANGER app logic analyser](images/app-0.20.2-logic-analyser.png) |
 
+## Main chips
+
+| Chip | Where | What it does |
+|---|---|---|
+| AMD/Xilinx Spartan-6 `XC6SLX25T-2CSG324C` | ISA card | FPGA wired to the ISA bus: captures it, answers as the emulated devices and acts as the graphics card |
+| 2 × Raspberry Pi `RP2350B` | ISA card, on two WeAct RP2350B modules | One runs the card and talks to the desktop app over USB. The other emulates BIOS ROM chips and floppy drives |
+| Realtek `RTL8211F-CG` | ISA card | Gigabit Ethernet: sends the graphics card's picture or the bus capture to a PC |
+| Microchip `USB3320C-EZK` | ISA card | USB 2.0 High-Speed (480 Mbit/s): sends the bus capture to a PC |
+| Lyontek `LY68L6400` | ISA card | 8 MB PSRAM: video memory and video BIOS of the graphics card |
+| TI `PCM1808` and `PCM5100A` | ISA card | Stereo audio input and output |
+| Espressif `ESP32-C3` | ISA card, on a SuperMini module | Wi-Fi, and the radio link to the keyboard module |
+| ST `STM32G474CEU6` | ATX Sense board, on a plug-in WeAct module | Measures the supply rails, switches them and controls the protection |
+| Espressif `ESP32-S3` | Keyboard module | Acts as the PC's keyboard, driven by radio from the ISA card |
+
 ## Capabilities
 
 **Bus capture and analysis**
 - ✅ Port 80h POST codes, live with their meanings and timestamps; ✅ (rev 2.17) side-by-side comparison of the last 8 boots, with the time spent on each code and differing codes highlighted; 🧪 two POST ports at once
 - ✅ (rev 2.17) Logic analyser with address trigger, 8-bit ISA lines only: 8,192 changes per capture at 10 ns steps
 - 🧪 Full 16-bit ISA logic analyser on a Spartan-6 XC6SLX25T: every I/O, memory, DMA and refresh cycle logged at 10 ns steps, with search, address triggers and VCD/CSV export
+- 🧪 External trigger pins on rev 21.5, each a 2-pin header with ground beside the signal:
+  - **Trigger In** (up to 5 V): an outside signal, such as an oscilloscope's trigger output, sets the trigger point. The capture stops a chosen number of bus cycles after it, so you see before and after
+  - **Trigger Out** (3.3 V): a pulse on any POST code, one chosen POST code, an I/O address match or Trigger In, to start an oscilloscope or another analyser
+  - **Probe** (up to 5 V): the level of one signal elsewhere on the motherboard, recorded beside the bus signals
+- 🧪 Clock input on the 2x4 expansion header (up to 5 V): measures the frequency of an outside clock
 - ✅ Bus health: clock speeds, cycle counts, IRQ and DMA activity
 - ✅ Listens to what the PC sends to its own COM1–4 and to debug port E9h (listen-only)
 - ✅ PC speaker beep codes, with length and pitch
@@ -92,7 +111,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 - 🧪 Slot-side 82077 floppy controller at 3F0h/370h, two drives from images, 160 KB to 2.88 MB
 
 **Video**
-- ✅ Live text screen from an ISA video card, read off the bus (🧪 colour on rev 20)
+- ✅ Live text screen from an ISA video card, read off the bus (🧪 colour on rev 21.5)
 - 🧪 Acts as the PC's graphics card: a Tseng ET4000AX look-alike with 1 MB in onboard PSRAM. Text 80x25/80x50, standard CGA/EGA/VGA modes and SVGA up to 1024x768 in 256 colours, sent over Gigabit Ethernet to a viewer on another PC. One video BIOS covers every CPU from the 8086/8088 up, 8-bit XT slots included. Every other graphics card must be removed. In simulation, DOS starts on an 8088, 8086, V20 and 486, and Doom runs on the 486. A 286 or 386 has not been tried as a whole PC, and neither has Windows
 - 🧪 Debugging and graphics at the same time: one FPGA design does the debug functions, the emulated devices in the slot and the graphics card together. While the picture uses Ethernet, the bus capture goes over USB 2.0. The design meets timing for the rev 21.5 FPGA; separate debug and graphics designs are kept as a fallback
 - 📋 Planned: sound over Ethernet together with the picture. The card's stereo line input can already be sent over Ethernet while the graphics card is off (🧪); while the picture runs, it goes over USB 2.0. Emulated sound cards are not written yet
