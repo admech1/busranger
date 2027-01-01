@@ -32,11 +32,11 @@ The rev 21.5 ISA card is now being made and has not been tested yet. The rev 15.
 | 🧪 | Written and tested in simulation or on a PC |
 | 🔌 | Wired on the board, no software yet |
 
-Host software, desktop app 0.41.0 and the Python and DOS tools, is in [software/](software/). It is a work in progress. Ready-to-run Windows builds are in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for the full changelog and how to build it.
+Host software, desktop app 0.42.0 and the Python and DOS tools, is in [software/](software/). It is a work in progress. Ready-to-run Windows builds are in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for the full changelog and how to build it.
 
 ## Try the desktop app without hardware
 
-Download the latest `BUSRANGER-app-*-windows-x64.zip` from [Releases](https://github.com/admech1/busranger/releases/latest) (or build 0.41.0 from [software/](software/)), unzip the whole folder and start `atxovp.exe`. Leave the box at the top left on "Simulated rig", press Connect, then PC on (top right).
+Download the latest `BUSRANGER-app-*-windows-x64.zip` from [Releases](https://github.com/admech1/busranger/releases/latest) (or build 0.42.0 from [software/](software/)), unzip the whole folder and start `atxovp.exe`. Leave the box at the top left on "Simulated rig", press Connect, then PC on (top right).
 
 The simulated PC boots into DOS: its text screen, POST codes with their meanings, the detected BIOS and the supply voltages are shown. Tick what you want to see in the list on the left (or type in the panel filter box). Panels can be side by side, in tabs or in their own windows. Floppy and hard disk images can be made from your own files or folders, BIOS files can be compared, and DOS test utilities are built in. Use the Simulator menu to inject faults, bus faults or faulty floppy drives.
 
@@ -46,7 +46,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 
 | Screen, POST codes, power and voltages (Simulated rig) | Screen, keyboard and mouse, floppy and hard disk |
 |---|---|
-| ![BUSRANGER app 0.41.0 main window](images/app-0.41.0-main-window.png) | ![BUSRANGER app with disks, keyboard and mouse](images/app-0.20.2-use-the-pc.png) |
+| ![BUSRANGER app 0.42.0 main window](images/app-0.42.0-main-window.png) | ![BUSRANGER app with disks, keyboard and mouse](images/app-0.20.2-use-the-pc.png) |
 
 | Logic analyser |
 |---|

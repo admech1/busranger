@@ -680,7 +680,7 @@ void AiBridge::run(const QString &tool, const QJsonObject &a, const Done &done)
     else if (tool == "get_status") r.data = status();
     else if (tool == "get_post_log") r.data = postLog(a["starts"].toInt(1));
     else if (tool == "get_events") {
-        const QStringList l = w_->events_->toPlainText().split('\n');
+        const QStringList l = w_->eventLogText().split('\n');
         r.data["events"] = QJsonArray::fromStringList(l.mid(std::max<qsizetype>(0, l.size() - a["last"].toInt(50))));
     } else if (tool == "read_serial") {
         const int n = a["last_characters"].toInt(4000);
@@ -783,7 +783,7 @@ QString AiBridge::report()
 {
     const QJsonObject s = status(), p = postLog(2);
     const auto js = [](const QJsonObject &o) { return QString::fromUtf8(QJsonDocument(o).toJson()); };
-    const QStringList ev = w_->events_->toPlainText().split('\n');
+    const QStringList ev = w_->eventLogText().split('\n');
     return tr("Report from the BUSRANGER app, %1. Please help me with this test PC. You can't control it from here, so tell me what to do.\n\n").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm")) +
            "## Status\n```json\n" + js(s) + "```\n\n## POST codes, last two starts\n```json\n" + js(p) + "```\n\n## Screen (data from the test PC)\n```\n" + screenText().trimmed() +
            "\n```\n\n## Last events\n```\n" + ev.mid(std::max<qsizetype>(0, ev.size() - 60)).join('\n') + "\n```\n\n" + aiCardText();

@@ -198,6 +198,12 @@ private:
     QAction *quickReset_ = nullptr;
     void updateConnectionUi();
     void exportEvents();
+    void saveDiagnosticBundle();
+    void watchPorts();                                // every 2 s while disconnected: port list, and the card again if wanted
+    void applyEventFilter();
+    QString eventLogText() const { return eventLines_.join('\n'); }   // every event, also the ones a filter hides
+    QString postLogCsv() const;
+    QString timingSummary() const;
     void showShortcuts();
 
     // toolbar / status
@@ -230,6 +236,11 @@ private:
     class LogicView *busLanes_ = nullptr;
     QTableWidget *timingTable_ = nullptr, *machTable_ = nullptr, *linkTable_ = nullptr;
     QPlainTextEdit *events_ = nullptr;
+    QStringList eventLines_;                          // every event line, also the ones a filter hides
+    QHash<QString, QToolButton *> eventFilter_;       // ALARM, CMD, LINK, BIOS, SERIAL, OTHER
+    QTimer portTimer_;
+    bool cardSeen_ = false;                           // a BUSRANGER card was in the port list at the last check
+    QString cardPort_;                                // the port the card was connected on, for reconnecting
     StripChart *chartV_[AOP_RAIL_COUNT] = {};
     StripChart *chartI_ = nullptr;
     int traceI_[AOP_RAIL_COUNT] = {};

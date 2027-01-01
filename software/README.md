@@ -2,7 +2,7 @@
 
 This is the desktop app and the host Python scripts for the Bus Ranger card. It is heavily a work in progress. Suggestions are welcome.
 
-The desktop app is version 0.41.0. It is C++17 with Qt 6, and it builds on Windows and Linux. The scripts in `tools` are Python 3.
+The desktop app is version 0.42.0. It is C++17 with Qt 6, and it builds on Windows and Linux. The scripts in `tools` are Python 3.
 
 On Windows, you can download the latest ready-to-run build from [Releases](https://github.com/admech1/busranger/releases/latest). You can also build the app from the source here.
 
@@ -15,6 +15,14 @@ The app has a built-in demo called **Simulated rig**. It pretends to be an ISA c
 3. Press **PC on** (top right).
 
 Tick what you want to see in the list on the left: the simulated PC's text screen, POST codes, voltages, serial ports, floppy and hard disk images and more. The **Simulator** menu can inject an over-current on +12 V, +5 V or +3.3 V, or hang the simulated BIOS at POST code 2A. Parts marked "(later)" or "not working yet" only show where a feature will be.
+
+New in 0.42.0:
+
+- While the app is not connected, it looks for serial ports every 2 seconds and updates the port list by itself. Settings, "Connect again by itself when the card is plugged in again" (off at first, remembered) connects to the BUSRANGER card when it is plugged in again.
+- Events: toggles ALARM, CMD, LINK, BIOS, SERIAL and OTHER above the event log show or hide each kind of event. The choice is remembered. Export and the diagnostic bundle always contain every event.
+- File, "Save diagnostic bundle..." (Ctrl+Shift+B): saves the POST log (CSV), the events and a summary with the voltages and the power-up timing into one ZIP file.
+- View: Dark theme (as before) or Light theme. The choice is remembered and used from the next start.
+- Font sizes in the app's style are in points instead of pixels, so the text follows the screen scaling and the Windows text size.
 
 New in 0.41.0:
 

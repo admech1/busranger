@@ -45,6 +45,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
+#include <QTextCursor>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -296,9 +297,35 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
             statusBar()->showMessage(tr("Events copied to clipboard"), 3000);
         });
         connect(evExp, &QPushButton::clicked, this, &MainWindow::exportEvents);
-        connect(evClr, &QPushButton::clicked, this, [this] { events_->clear(); statusBar()->showMessage(tr("Events cleared"), 3000); });
+        connect(evClr, &QPushButton::clicked, this, [this] { events_->clear(); eventLines_.clear(); statusBar()->showMessage(tr("Events cleared"), 3000); });
         evBar->addWidget(evFind, 1);
         for (auto *b : {evNext, evCopy, evExp, evClr}) evBar->addWidget(b);
+        evLay->addLayout(evBar);
+        {   // quick filters: one toggle per kind of event that the app logs
+            auto *flt = new QHBoxLayout;
+            flt->setSpacing(4);
+            auto *lbl = new QLabel(tr("Show:"));
+            lbl->setObjectName("muted");
+            flt->addWidget(lbl);
+            const QList<QPair<QString, QString>> kinds{{"ALARM", tr("Alarms and trips")}, {"CMD", tr("Commands sent to the card")},
+                {"LINK", tr("Connection messages")}, {"BIOS", tr("BIOS tools and card BIOS")}, {"SERIAL", tr("Serial port messages")},
+                {"OTHER", tr("Everything else (app, state, disks, timing, ...)")}};
+            for (const auto &k : kinds) {
+                auto *t = new QToolButton;
+                t->setText(k.first);
+                t->setObjectName("eventFilter");
+                t->setCheckable(true);
+                t->setFocusPolicy(Qt::NoFocus);
+                t->setToolTip(k.second);
+                const QString key = "events/show/" + k.first;
+                t->setChecked(QSettings().value(key, true).toBool());
+                connect(t, &QToolButton::toggled, this, [this, key](bool on) { QSettings().setValue(key, on); applyEventFilter(); });
+                eventFilter_[k.first] = t;
+                flt->addWidget(t);
+            }
+            flt->addStretch(1);
+            evLay->addLayout(flt);
+        }
         evLay->addLayout(evBar);
         evLay->addWidget(events_, 1);
         ws_->add("events", tr("Events"), tr("Everything that happened, with the time"), evWrap, false);
@@ -462,6 +489,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         const QString sq = QSettings().value(QString("seq/machine/%1").arg(machine_->currentData().toInt())).toString();
         if (!sq.isEmpty() && seqCombo_->findText(sq) >= 0) seqCombo_->setCurrentIndex(seqCombo_->findText(sq));
     });
+    for (const auto &p : QSerialPortInfo::availablePorts())
+        if (p.vendorIdentifier() == AOP_USB_VID && (p.productIdentifier() == AOP_USB_PID_ISA || p.productIdentifier() == AOP_USB_PID_APP)) cardSeen_ = true;
+    portTimer_.setInterval(2000);
+    connect(&portTimer_, &QTimer::timeout, this, &MainWindow::watchPorts);
+    portTimer_.start();
     updateArm();
     updateConnectionUi();
     loadLimits();
@@ -882,7 +914,6 @@ QWidget *MainWindow::buildCentre()
     connect(radio_, &RadioPanel::chip, this, [this](const QString &t, const char *state) { setChip(chipWifi_, t, state); });
     events_ = new QPlainTextEdit;
     events_->setReadOnly(true);
-    events_->setMaximumBlockCount(20000);
     machines_ = buildMachinesTab();
     devices_ = buildLinksTab();
     return railBox_;
@@ -1050,10 +1081,27 @@ void MainWindow::buildMenus()
     file->addSeparator();
     file->addAction(tr("Export POST log..."), QKeySequence("Ctrl+Shift+L"), this, &MainWindow::exportPostLog);
     file->addAction(tr("Export events..."), QKeySequence("Ctrl+Shift+E"), this, &MainWindow::exportEvents);
+    file->addAction(tr("Save diagnostic bundle..."), QKeySequence("Ctrl+Shift+B"), this, &MainWindow::saveDiagnosticBundle);
     file->addSeparator();
     file->addAction(tr("Firmware update..."), this, &MainWindow::updateFirmware);   // R1
     file->addSeparator();
     file->addAction(tr("Quit"), QKeySequence("Ctrl+Q"), qApp, &QApplication::quit);
+
+    auto *view = menuBar()->addMenu(tr("&View"));
+    auto *themeGroup = new QActionGroup(view);
+    const QString themeNow = qEnvironmentVariable("ATXOVP_THEME", QSettings().value("ui/theme", "dark").toString());
+    for (const char *t : {"dark", "light"}) {
+        const QString id = t;
+        auto *a = view->addAction(id == "light" ? tr("Light theme") : tr("Dark theme"));
+        a->setActionGroup(themeGroup);
+        a->setCheckable(true);
+        a->setChecked(themeNow == id);
+        connect(a, &QAction::triggered, this, [this, id] {
+            if (qEnvironmentVariableIsSet("ATXOVP_THEME")) return;
+            QSettings().setValue("ui/theme", id);
+            QMessageBox::information(this, tr("Theme"), tr("The new theme appears after the app has started again."));
+        });
+    }
 
     auto *settings = menuBar()->addMenu(tr("S&ettings"));
     settings->addAction(tr("Colour / alarm thresholds..."), this, &MainWindow::editLimits);
@@ -1061,6 +1109,10 @@ void MainWindow::buildMenus()
     settings->addAction(tr("Sense board protection (trips, temperature, crowbar, calibration)..."), this, [this] {
         openProtection(false);
     });
+    auto *againCard = settings->addAction(tr("Connect again by itself when the card is plugged in again"));
+    againCard->setCheckable(true);
+    againCard->setChecked(QSettings().value("link/autoReconnect", false).toBool());
+    connect(againCard, &QAction::toggled, this, [](bool on) { QSettings().setValue("link/autoReconnect", on); });
     auto *right = settings->addAction(tr("List of features on the right side"));
     right->setCheckable(true);
     right->setChecked(ws_->listRight());
@@ -1181,7 +1233,7 @@ void MainWindow::exportEvents()
         QMessageBox::warning(this, tr("Export events"), tr("Could not write %1: %2").arg(fn, f.errorString()));
         return;
     }
-    f.write(events_->toPlainText().toUtf8());
+    f.write((eventLines_.join('\n') + '\n').toUtf8());   // every event, also the ones a filter hides
     statusBar()->showMessage(tr("Exported events to %1").arg(QFileInfo(fn).fileName()), 5000);
 }
 
@@ -1199,6 +1251,7 @@ void MainWindow::showShortcuts()
            "Ctrl+F &mdash; Filter panels in the sidebar<br>"
            "Ctrl+Shift+L &mdash; Export POST log (CSV)<br>"
            "Ctrl+Shift+E &mdash; Export events (TXT)<br>"
+           "Ctrl+Shift+B &mdash; Save diagnostic bundle (ZIP)<br>"
            "Ctrl+Q &mdash; Quit"));
 }
 
@@ -1219,7 +1272,7 @@ void MainWindow::connectSource()
         statusBar()->showMessage(msg, 8000);
     }, Qt::QueuedConnection);
     if (!l->open()) { l->deleteLater(); return; }
-    if (!port.isEmpty()) QSettings().setValue("link/lastPort", port);
+    if (!port.isEmpty()) { QSettings().setValue("link/lastPort", port); cardPort_ = port; }
     link_ = l;
     updateConnectionUi();
     analyzer_->setLink(l);
@@ -1588,7 +1641,12 @@ void MainWindow::estop()
 
 void MainWindow::log(const QString &type, const QString &text)
 {
-    events_->appendPlainText(QString("%1  %2  %3").arg(QDateTime::currentDateTime().toString("HH:mm:ss.zzz"), type, text));
+    const QString line = QString("%1  %2  %3").arg(QDateTime::currentDateTime().toString("HH:mm:ss.zzz"), type, text);
+    eventLines_ << line;
+    if (eventLines_.size() > 20000) eventLines_.removeFirst();
+    const QString kind = eventFilter_.contains(type) ? type : QStringLiteral("OTHER");
+    auto *t = eventFilter_.value(kind);
+    if (!t || t->isChecked()) events_->appendPlainText(line);
     db_.addEvent(runId_, QDateTime::currentMSecsSinceEpoch() / 1000.0, type, text);
 }
 
@@ -2357,6 +2415,160 @@ void MainWindow::loadDecodeTable()
     log("APP", tr("Loaded %1 POST descriptions from %2").arg(decode_.size()).arg(decodeName_));
 }
 
+
+// ---------------------------------------------------------------- 0.42.0: event filters, port watch, diagnostic bundle
+void MainWindow::applyEventFilter()
+{
+    QStringList shown;
+    for (const QString &line : std::as_const(eventLines_)) {
+        const QString type = line.section("  ", 1, 1);
+        auto *t = eventFilter_.value(eventFilter_.contains(type) ? type : QStringLiteral("OTHER"));
+        if (!t || t->isChecked()) shown << line;
+    }
+    events_->setPlainText(shown.join('\n'));
+    events_->moveCursor(QTextCursor::End);
+}
+
+void MainWindow::watchPorts()
+{
+    if (link_) return;                                // connected: the list is locked anyway
+    QStringList now, before;
+    for (const auto &p : QSerialPortInfo::availablePorts()) now << p.portName();
+    for (int i = 1; i < source_->count(); i++) before << source_->itemData(i).toString();
+    now.sort();
+    before.sort();
+    if (now != before) refreshSources();
+
+    QString card;
+    for (const auto &p : QSerialPortInfo::availablePorts()) {
+        if (p.vendorIdentifier() != AOP_USB_VID || (p.productIdentifier() != AOP_USB_PID_ISA && p.productIdentifier() != AOP_USB_PID_APP)) continue;
+        if (card.isEmpty() || p.portName() == cardPort_) card = p.portName();
+    }
+    const bool cameBack = !card.isEmpty() && !cardSeen_;
+    cardSeen_ = !card.isEmpty();
+    if (!cameBack || !QSettings().value("link/autoReconnect", false).toBool()) return;
+    if (!cardPort_.isEmpty() && card != cardPort_) return;   // another card: leave the choice to the user
+    const int i = source_->findData(card);
+    if (i < 0) return;
+    source_->setCurrentIndex(i);
+    log("LINK", tr("The card is plugged in again on %1: connecting").arg(card));
+    connectSource();
+}
+
+QString MainWindow::postLogCsv() const
+{
+    const auto csvEscape = [](QString s) {
+        if (s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r')) {
+            s.replace('"', "\"\"");
+            return '"' + s + '"';
+        }
+        return s;
+    };
+    QString out = "t_after_pg_s,delta_ms,code,meaning\n";
+    for (int r = 0; r < postTable_->rowCount(); r++) {
+        QStringList cols;
+        for (int c = 0; c < 4; c++) cols << csvEscape(postTable_->item(r, c) ? postTable_->item(r, c)->text() : QString());
+        out += cols.join(',') + "\n";
+    }
+    return out;
+}
+
+QString MainWindow::timingSummary() const
+{
+    QStringList out;
+    QStringList head{tr("Step")};
+    for (int c = 0; c < timingTable_->columnCount(); c++)
+        head << (timingTable_->horizontalHeaderItem(c) ? timingTable_->horizontalHeaderItem(c)->text() : QString());
+    out << head.join('\t');
+    for (int r = 0; r < timingTable_->rowCount(); r++) {
+        QStringList cols{timingTable_->verticalHeaderItem(r) ? timingTable_->verticalHeaderItem(r)->text() : QString()};
+        for (int c = 0; c < timingTable_->columnCount(); c++) cols << (timingTable_->item(r, c) ? timingTable_->item(r, c)->text() : QString());
+        out << cols.join('\t');
+    }
+    return out.join('\n') + '\n';
+}
+
+namespace {
+// A ZIP file with the entries stored as they are (no compression): enough for a few small text files, no extra library.
+quint32 crc32Of(const QByteArray &d)
+{
+    static quint32 table[256];
+    static bool ready = false;
+    if (!ready) {
+        for (quint32 n = 0; n < 256; n++) {
+            quint32 c = n;
+            for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[n] = c;
+        }
+        ready = true;
+    }
+    quint32 c = 0xFFFFFFFFu;
+    for (char b : d) c = table[(c ^ quint8(b)) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+bool writeStoredZip(const QString &path, const QList<QPair<QString, QByteArray>> &files, QString *error)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) { *error = f.errorString(); return false; }
+    const QDateTime now = QDateTime::currentDateTime();
+    const quint16 dosTime = quint16((now.time().hour() << 11) | (now.time().minute() << 5) | (now.time().second() / 2));
+    const quint16 dosDate = quint16(((now.date().year() - 1980) << 9) | (now.date().month() << 5) | now.date().day());
+    const auto u16 = [&f](quint16 v) { char b[2] = {char(v & 0xFF), char(v >> 8)}; f.write(b, 2); };
+    const auto u32 = [&f](quint32 v) { char b[4] = {char(v & 0xFF), char((v >> 8) & 0xFF), char((v >> 16) & 0xFF), char(v >> 24)}; f.write(b, 4); };
+    struct Entry { QByteArray name; quint32 crc, size, offset; };
+    QList<Entry> entries;
+    for (const auto &file : files) {
+        const QByteArray name = file.first.toUtf8();
+        const quint32 crc = crc32Of(file.second), size = quint32(file.second.size());
+        entries << Entry{name, crc, size, quint32(f.pos())};
+        u32(0x04034b50); u16(20); u16(0x0800); u16(0); u16(dosTime); u16(dosDate);
+        u32(crc); u32(size); u32(size); u16(quint16(name.size())); u16(0);
+        f.write(name);
+        f.write(file.second);
+    }
+    const quint32 cdStart = quint32(f.pos());
+    for (const Entry &e : std::as_const(entries)) {
+        u32(0x02014b50); u16(20); u16(20); u16(0x0800); u16(0); u16(dosTime); u16(dosDate);
+        u32(e.crc); u32(e.size); u32(e.size); u16(quint16(e.name.size())); u16(0); u16(0); u16(0); u16(0); u32(0); u32(e.offset);
+        f.write(e.name);
+    }
+    const quint32 cdSize = quint32(f.pos()) - cdStart;
+    u32(0x06054b50); u16(0); u16(0); u16(quint16(entries.size())); u16(quint16(entries.size())); u32(cdSize); u32(cdStart); u16(0);
+    if (f.error() != QFileDevice::NoError) { *error = f.errorString(); return false; }
+    return true;
+}
+}
+
+void MainWindow::saveDiagnosticBundle()
+{
+    const QString stamp = QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss");
+    const QString fn = QFileDialog::getSaveFileName(this, tr("Save diagnostic bundle"), "busranger_diagnostics_" + stamp + ".zip", "ZIP (*.zip)");
+    if (fn.isEmpty()) return;
+    QString summary;
+    QTextStream s(&summary);
+    s << "BUSRANGER " << ATXOVP_APP_VERSION << "\n";
+    s << tr("Saved") << ": " << QDateTime::currentDateTime().toString(Qt::ISODate) << "\n";
+    s << tr("Connection") << ": " << (link_ ? link_->name() : tr("not connected")) << "\n";
+    s << tr("PC state") << ": " << (pcState_ ? pcState_->text() : QString()) << "\n";
+    s << tr("Power") << ": " << (stateLbl_ ? stateLbl_->text() : QString()) << "\n";
+    if (postBig_) s << tr("Last POST code") << ": " << postBig_->text() << " - " << (postDesc_ ? postDesc_->text() : QString()) << "\n";
+    s << "\n" << tr("Voltages") << "\n" << (railBox_ ? railBox_->summary() : QString());
+    s << "\n" << tr("Power-up timing") << "\n" << timingSummary();
+    const QList<QPair<QString, QByteArray>> files{
+        {"post_log.csv", postLogCsv().toUtf8()},
+        {"events.txt", (eventLines_.join('\n') + '\n').toUtf8()},
+        {"summary.txt", summary.toUtf8()},
+    };
+    QString error;
+    if (!writeStoredZip(fn, files, &error)) {
+        QMessageBox::warning(this, tr("Save diagnostic bundle"), tr("Could not write %1: %2").arg(fn, error));
+        return;
+    }
+    log("APP", tr("Diagnostic bundle saved: %1").arg(QDir::toNativeSeparators(fn)));
+    statusBar()->showMessage(tr("Saved diagnostic bundle %1 (POST log, events, voltages and timing)").arg(QFileInfo(fn).fileName()), 6000);
+}
+
 void MainWindow::exportPostLog()
 {
     if (postTable_->rowCount() == 0) {
@@ -2370,20 +2582,7 @@ void MainWindow::exportPostLog()
         QMessageBox::warning(this, tr("Export POST log"), tr("Could not write %1: %2").arg(fn, f.errorString()));
         return;
     }
-    const auto csvEscape = [](QString s) {
-        if (s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r')) {
-            s.replace('"', "\"\"");
-            return '"' + s + '"';
-        }
-        return s;
-    };
-    QTextStream ts(&f);
-    ts << "t_after_pg_s,delta_ms,code,meaning\n";
-    for (int r = 0; r < postTable_->rowCount(); r++) {
-        QStringList cols;
-        for (int c = 0; c < 4; c++) cols << csvEscape(postTable_->item(r, c) ? postTable_->item(r, c)->text() : QString());
-        ts << cols.join(',') << "\n";
-    }
+    f.write(postLogCsv().toUtf8());
     statusBar()->showMessage(tr("Exported %1 POST codes to %2").arg(postTable_->rowCount()).arg(QFileInfo(fn).fileName()), 5000);
 }
 

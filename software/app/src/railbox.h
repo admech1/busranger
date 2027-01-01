@@ -33,6 +33,7 @@ public:
     void latchTrip(int rail, Lamp lamp);       // rail < 0 = all rails
     void acknowledge();
     bool hasUnacked() const;
+    QString summary() const;                       // the voltages table as tab-separated text (diagnostic bundle)
     static const char *railName(int r);
     static QColor railColor(int r);
 

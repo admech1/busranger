@@ -6292,10 +6292,6 @@ Trotzdem beenden?</translation>
         <translation>Simuliertes BIOS</translation>
     </message>
     <message>
-        <source>press Power ON</source>
-        <translation>EINschalten drücken</translation>
-    </message>
-    <message>
         <source>BIOS: detected from the POST codes after Power ON</source>
         <translation>BIOS: wird nach dem Einschalten aus den POST-Codes erkannt</translation>
     </message>
@@ -7346,6 +7342,162 @@ Zum Fortfahren OVERRIDE eintippen:</translation>
     <message>
         <source>Connected</source>
         <translation>Verbunden</translation>
+    </message>
+    <message>
+        <source>Find in events...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find next</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation type="unfinished">Kopieren</translation>
+    </message>
+    <message>
+        <source>Not found in events: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Events copied to clipboard</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Events cleared</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alarms and trips</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Commands sent to the card</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Connection messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>BIOS tools and card BIOS</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Serial port messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Everything else (app, state, disks, timing, ...)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Connect / Disconnect</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Refresh ports</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Filter panels</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save diagnostic bundle...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;View</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Light theme</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Dark theme</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Theme</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The new theme appears after the app has started again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Connect again by itself when the card is plugged in again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not write %1: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Exported events to %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;Global&lt;/b&gt;&lt;br&gt;Esc &amp;mdash; E-STOP (cut power / stop SID tester)&lt;br&gt;F11 &amp;mdash; Toggle full screen&lt;br&gt;Right Ctrl &amp;mdash; Release keyboard from test PC&lt;br&gt;&lt;br&gt;&lt;b&gt;Window&lt;/b&gt;&lt;br&gt;Ctrl+Shift+C &amp;mdash; Connect / Disconnect&lt;br&gt;Ctrl+Shift+R &amp;mdash; Refresh serial ports&lt;br&gt;Ctrl+F &amp;mdash; Filter panels in the sidebar&lt;br&gt;Ctrl+Shift+L &amp;mdash; Export POST log (CSV)&lt;br&gt;Ctrl+Shift+E &amp;mdash; Export events (TXT)&lt;br&gt;Ctrl+Shift+B &amp;mdash; Save diagnostic bundle (ZIP)&lt;br&gt;Ctrl+Q &amp;mdash; Quit</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Card disconnected: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>press PC on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The card is plugged in again on %1: connecting</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation type="unfinished">Schritt</translation>
+    </message>
+    <message>
+        <source>Save diagnostic bundle</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>PC state</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Last POST code</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Diagnostic bundle saved: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Saved diagnostic bundle %1 (POST log, events, voltages and timing)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No POST codes to export yet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Exported %1 POST codes to %2</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -8742,6 +8894,10 @@ Wenn sie auslöst, brennt die Sicherung dieser Spannung durch.</translation>
     <message>
         <source>Alarms</source>
         <translation>Alarme</translation>
+    </message>
+    <message>
+        <source>No sense board: rails from the ISA card</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -12164,6 +12320,14 @@ Das Skript schaltet den Strom des PCs und setzt ihn zurück, wie es darin steht.
     <message>
         <source>Delete a layout...</source>
         <translation>Anordnung löschen...</translation>
+    </message>
+    <message>
+        <source>Filter panels... (Ctrl+F)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Type to filter the list of panels below</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 </TS>
