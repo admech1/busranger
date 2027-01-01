@@ -33,6 +33,10 @@ TrigBox::TrigBox(QWidget *parent) : QGroupBox(tr("Trigger pins, probe and clock"
     }
     in_ = new QCheckBox(tr("Trigger in"));
     r->addWidget(in_);
+    auto *later = new QCheckBox(tr("IRQ or DMA (not yet)"));
+    later->setToolTip(tr("The card's design can't pulse on an interrupt or a DMA cycle yet. The logic analyser can trigger on them."));
+    later->setEnabled(false);
+    r->addWidget(later);
     r->addSpacing(12);
     len_ = new QSpinBox;
     len_->setRange(1, 65535);

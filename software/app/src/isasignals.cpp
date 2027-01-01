@@ -61,6 +61,8 @@ const QVector<IsaSignal> &isaSignals()
         for (auto p : {std::pair{"DRQ0", "D9"}, {"DRQ5", "D11"}, {"DRQ6", "D13"}, {"DRQ7", "D15"},
                        {"DACK0", "D8"}, {"DACK5", "D10"}, {"DACK6", "D12"}, {"DACK7", "D14"}})
             v.push_back({p.first, p.second, "16-bit DMA", true, false, false});
+        // Trigger headers of the card (rev 21). Only in the fast stream: Rev 2.17 just reports their levels.
+        for (const char *n : {"TRIG_IN", "PROBE", "TRIG_OUT"}) v.push_back({n, "pin", "Trigger pins", false, false, false});
         return v;
     }();
     return t;

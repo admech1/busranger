@@ -1,4 +1,5 @@
 #include "biostools.h"
+#include "adaptors.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -10,6 +11,8 @@
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QHeaderView>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QLabel>
 #include <QMessageBox>
 #include <QMimeData>
@@ -96,7 +99,8 @@ BiosTools::BiosTools(QWidget *parent) : QWidget(parent)
             else { set(s, what, d); say(tr("Taken from the bus: %1").arg(what)); }
         });
         m->addSection(tr("The BIOS chip itself, through the ROM cable (PC off)"));
-        for (int kb : {8, 16, 32, 64, 128, 256}) m->addAction(tr("%1 KB chip").arg(kb), this, [this, s, kb] { readChip(s, kb); });
+        for (int kb : {8, 16, 32, 64, 128, 256}) m->addAction(tr("%1 KB chip").arg(kb), this, [this, s, kb] { AdaptorBox::first(this, AdaptorBox::forChip(kb * 1024), [this, s, kb] { readChip(s, kb); }); });
+        m->addAction(tr("Which adaptor fits my chip?"), this, [this] { AdaptorBox::show(this, AdaptorBox::Dip28); });
         chip_[s]->setMenu(m);
         g->addWidget(chip_[s], s, 3);
         save_[s] = new QPushButton(tr("Save as..."));
@@ -385,7 +389,7 @@ RomEmu::RomEmu(QWidget *parent) : QWidget(parent)
     use_ = new QPushButton(tr("Use this BIOS"));
     use_->setObjectName("primary");
     real_ = new QPushButton(tr("Back to the real chip"));
-    connect(use_, &QPushButton::clicked, this, &RomEmu::use);
+    connect(use_, &QPushButton::clicked, this, [this] { AdaptorBox::first(this, AdaptorBox::forChip(chip_->currentData().toInt()), [this] { use(); }); });
     connect(real_, &QPushButton::clicked, this, &RomEmu::realChip);
     b->addWidget(use_);
     b->addWidget(real_);
@@ -594,6 +598,38 @@ VideoBios::VideoBios(QWidget *parent) : QWidget(parent)
     state_ = new QLabel;
     state_->setWordWrap(true);
     v->addWidget(state_);
+    card_ = new QWidget;
+    {
+        auto *cv = new QVBoxLayout(card_);
+        cv->setContentsMargins(0, 0, 0, 0);
+        in_ = table({QString(), tr("Video BIOS in the card"), tr("State")});
+        in_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        for (int c : {0, 2}) in_->horizontalHeader()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
+        in_->setMinimumHeight(110);
+        cv->addWidget(in_, 1);
+        auto *cb = new QHBoxLayout;
+        use_ = new QPushButton(tr("Use this one"));
+        use_->setObjectName("primary");
+        use_->setToolTip(tr("From the test PC's next start on. If the PC does not start with it, the card goes back to the one before."));
+        ren_ = new QPushButton(tr("Rename..."));
+        del_ = new QPushButton(tr("Delete"));
+        connect(use_, &QPushButton::clicked, this, [this] { use(cardRow()); });
+        connect(ren_, &QPushButton::clicked, this, [this] {
+            const int p = cardRow();
+            bool ok = false;
+            const QString n = QInputDialog::getText(this, tr("Rename"), tr("Name in the card's menu (at most 24 plain letters):"), QLineEdit::Normal, cardName(p), &ok);
+            if (ok && !nameFor(n).isEmpty()) rename(p, n);
+        });
+        connect(del_, &QPushButton::clicked, this, [this] {
+            const int p = cardRow();
+            if (QMessageBox::question(this, tr("Delete"), tr("Delete %1 from the card?").arg(cardName(p))) == QMessageBox::Yes) removeFromCard(p);
+        });
+        for (auto *x : {use_, ren_, del_}) cb->addWidget(x);
+        cb->addStretch(1);
+        cv->addLayout(cb);
+        connect(in_, &QTableWidget::itemSelectionChanged, this, &VideoBios::showState);
+    }
+    v->addWidget(card_, 1);
     auto *h = new QHBoxLayout;
     h->addWidget(new QLabel(tr("Graphics card to imitate")));
     model_ = new QComboBox;
@@ -628,6 +664,11 @@ VideoBios::VideoBios(QWidget *parent) : QWidget(parent)
     b->addWidget(remove_);
     b->addStretch(1);
     v->addLayout(b);
+    toLbl_ = new QLabel(tr("Into place"));
+    to_ = new QComboBox;
+    to_->addItem(tr("a free one"), -1);
+    b->addWidget(toLbl_);
+    b->addWidget(to_);
     restart_ = new QCheckBox(tr("Restart the test PC afterwards"));
     restart_->setChecked(true);
     restart_->setToolTip(tr("A PC only looks for a video BIOS when it starts. The card presses reset if its reset lead is on the motherboard."));
@@ -635,7 +676,7 @@ VideoBios::VideoBios(QWidget *parent) : QWidget(parent)
     auto *b2 = new QHBoxLayout;
     load_ = new QPushButton(tr("Load into the card"));
     load_->setObjectName("primary");
-    connect(load_, &QPushButton::clicked, this, &VideoBios::start);
+    connect(load_, &QPushButton::clicked, this, [this] { startAt(haveL_ ? to_->currentData().toInt() : 0); });
     off_ = new QPushButton(tr("Use the PC's own graphics card"));
     connect(off_, &QPushButton::clicked, this, [this] {
         if (!link_) return;
@@ -725,12 +766,48 @@ void VideoBios::showState()
         QString err;
         b.data = readFile(list_->item(r, 0)->data(Qt::UserRole).toString(), &err);
         const QString p = problem(b.data);
-        const bool here = haveSt_ && st_.size && p.isEmpty() && b.crc32() == st_.crc32;
+        bool here = !haveL_ && haveSt_ && st_.size && p.isEmpty() && b.crc32() == st_.crc32;
+        for (int i = 0; haveL_ && i < int(AOP_VBIOS_PLACES); i++) here = here || (!cardName(i).isEmpty() && l_.slot[i].crc32 == b.crc32() && p.isEmpty());
         if (here) onCard = list_->item(r, 0)->text();
         list_->item(r, 1)->setText(b.date());
         list_->item(r, 2)->setText(!p.isEmpty() ? p : here ? tr("in the card") : tr("ready"));
         list_->item(r, 2)->setForeground(!p.isEmpty() ? QColor(0xFF, 0xB0, 0x40) : here ? QColor(0x4C, 0xC3, 0x6A) : QColor(0xC9, 0xCD, 0xD2));
     }
+    if (haveL_) {
+        onCard = cardName(l_.chosen);
+        const int was = cardRow();
+        const QSignalBlocker quiet(in_);
+        in_->setRowCount(0);
+        const int pick = to_->currentData().toInt();
+        to_->clear();
+        to_->addItem(tr("a free one"), -1);
+        for (int i = 0; i < int(AOP_VBIOS_PLACES); i++) {
+            const QString n = cardName(i);
+            to_->addItem(n.isEmpty() ? QString::number(i + 1) : tr("%1, replace %2").arg(i + 1).arg(n), i);
+            if (n.isEmpty()) continue;
+            const int r = in_->rowCount();
+            in_->insertRow(r);
+            auto *no = cell(QString::number(i + 1));
+            no->setData(Qt::UserRole, i);
+            in_->setItem(r, 0, no);
+            in_->setItem(r, 1, cell(n));
+            QStringList t;
+            if (i == l_.loaded) t << tr("in use");
+            if (i == l_.chosen && i != l_.loaded) t << tr("from the next start");
+            if (!i) t << tr("to fall back to");
+            in_->setItem(r, 2, cell(t.join(", ")));
+            if (i == l_.loaded || i == l_.chosen) in_->item(r, 2)->setForeground(QColor(0x4C, 0xC3, 0x6A));
+            if (i == was || (was < 0 && i == l_.chosen)) in_->selectRow(r);
+        }
+        to_->setCurrentIndex(std::max(0, to_->findData(pick)));
+    }
+    card_->setVisible(haveL_);
+    toLbl_->setVisible(haveL_);
+    to_->setVisible(haveL_);
+    const int row = cardRow();
+    use_->setEnabled(link_ && haveL_ && !phase_ && row >= 0 && (row != l_.chosen || (l_.loaded != 0xFF && l_.loaded != row)));
+    ren_->setEnabled(link_ && haveL_ && !phase_ && row >= 0);
+    del_->setEnabled(link_ && haveL_ && !phase_ && row > 0 && row != l_.chosen && row != l_.loaded);
     state_->setText(!link_ ? tr("No card connected.") : !haveSt_ ? tr("This card does not answer about graphics.")
                   : !st_.size ? tr("The card holds no video BIOS yet.")
                   : tr("In the card: <b>%1</b>. %2").arg(onCard.isEmpty() ? tr("a video BIOS that is not in this list") : onCard.toHtmlEscaped(),
@@ -748,18 +825,72 @@ void VideoBios::setLink(Link *l)
     if (!l && phase_) end(tr("The connection to the card has ended."));
     link_ = l;
     haveSt_ = false;
-    if (l) { const aop_gfx_cmd_t c{AOP_GX_STATUS, 0, 0}; l->send(AOP_NODE_ISA, AOP_GFX_CMD, &c, sizeof c); }
+    haveL_ = false;
+    if (l) { const aop_gfx_cmd_t c{AOP_GX_STATUS, 0, 0}; l->send(AOP_NODE_ISA, AOP_GFX_CMD, &c, sizeof c); l->send(AOP_NODE_ISA, AOP_VBIOS_CMD); }
     showState();
 }
 
-void VideoBios::start()
+QString VideoBios::nameFor(const QString &file)
+{
+    QString n = file;
+    if (n.endsWith(".bin", Qt::CaseInsensitive) || n.endsWith(".rom", Qt::CaseInsensitive)) n.chop(4);
+    n.replace('_', ' ');
+    for (QChar &c : n) if (c < QChar(32) || c > QChar(126)) c = '?';
+    return n.simplified().left(24).trimmed();
+}
+
+QString VideoBios::cardName(int p) const { return p < 0 || p >= int(AOP_VBIOS_PLACES) ? QString() : QString::fromLatin1(l_.slot[p].name, int(qstrnlen(l_.slot[p].name, sizeof l_.slot[p].name))); }
+int VideoBios::cardRow() const { const int r = in_->currentRow(); return r < 0 || !in_->item(r, 0) ? -1 : in_->item(r, 0)->data(Qt::UserRole).toInt(); }
+
+void VideoBios::vb(uint8_t op, int place, const QString &name)
+{
+    aop_vbios_cmd_t c{};
+    c.op = op; c.slot = uint8_t(place);
+    const QByteArray n = nameFor(name).toLatin1();
+    std::memcpy(c.name, n.constData(), size_t(std::min<qsizetype>(n.size(), sizeof c.name)));
+    link_->send(AOP_NODE_ISA, AOP_VBIOS_CMD, &c, sizeof c);
+    seq_ = link_->lastSeq();
+    wait_.start(5000);
+}
+
+void VideoBios::use(int p)
+{
+    if (!link_ || phase_ || !haveL_ || cardName(p).isEmpty()) return;
+    name_ = cardName(p); place_ = p;
+    msg_->setStyleSheet({});
+    msg_->setText(tr("Choosing %1...").arg(name_));
+    phase_ = 6;
+    vb(AOP_VB_CHOOSE, p);
+    showState();
+}
+void VideoBios::rename(int p, const QString &n) { if (link_ && !phase_ && haveL_ && !cardName(p).isEmpty()) { phase_ = 7; msg_->setText(tr("Renamed.")); vb(AOP_VB_NAME, p, n); showState(); } }
+void VideoBios::removeFromCard(int p) { if (link_ && !phase_ && haveL_ && !cardName(p).isEmpty()) { phase_ = 7; msg_->setText(tr("Deleted from the card.")); vb(AOP_VB_DELETE, p); showState(); } }
+
+void VideoBios::start() { startAt(haveL_ ? -1 : 0); }
+
+void VideoBios::startAt(int place)
 {
     QString n;
     image_ = current(&n);
     if (!link_ || phase_ || !problem(image_).isEmpty()) return;
     QSettings().setValue("vbios/last", n);
+    name_ = nameFor(n);
+    place_ = 0;
+    if (haveL_) {
+        const uint32_t crc = aop_crc32(reinterpret_cast<const uint8_t *>(image_.constData()), size_t(image_.size()), 0);
+        if (place < 0) for (int i = 0; i < int(AOP_VBIOS_PLACES); i++) if (!cardName(i).isEmpty() && l_.slot[i].crc32 == crc) { use(i); return; }   // it is in there already
+        if (cardName(0).isEmpty()) place = 0;          // the one to fall back to has to be there first
+        for (int i = 0; i < int(AOP_VBIOS_PLACES) && place < 0; i++) if (cardName(i).isEmpty()) place = i;
+        if (place < 0) {
+            msg_->setStyleSheet("color:#FFB040;");
+            msg_->setText(tr("The card is full. Choose the place to replace, or delete one."));
+            emit done(false);
+            return;
+        }
+        place_ = place;
+    }
     aop_fw_begin_t b{};
-    b.target = 2; b.size = uint32_t(image_.size());
+    b.target = 2; b.reserved[0] = uint8_t(place_); b.size = uint32_t(image_.size());
     b.crc32 = aop_crc32(reinterpret_cast<const uint8_t *>(image_.constData()), size_t(image_.size()), 0);
     phase_ = 1; off0_ = 0;
     msg_->setStyleSheet({});
@@ -769,6 +900,15 @@ void VideoBios::start()
     showState();
     wait_.start(3000);
     link_->send(AOP_NODE_ISA, AOP_FW_BEGIN, &b, sizeof b);
+}
+
+void VideoBios::finish()                               // stored and chosen: the graphics card starts again with it, or not
+{
+    phase_ = 4;
+    const aop_gfx_cmd_t c{uint8_t(restart_->isChecked() ? AOP_GX_ON : AOP_GX_STATUS), uint8_t(st_.flags & AOP_GXF_BUS8), 0};
+    link_->send(AOP_NODE_ISA, AOP_GFX_CMD, &c, sizeof c);
+    seq_ = link_->lastSeq();
+    wait_.start(8000);
 }
 
 void VideoBios::next()
@@ -807,10 +947,11 @@ void VideoBios::onFrame(const Frame &f)
     if (f.hdr.type == AOP_GFX_STATUS && f.payload.size() >= int(sizeof st_)) {
         std::memcpy(&st_, f.payload.constData(), sizeof st_);
         haveSt_ = true;
-        if (phase_ == 4) {
-            msg_->setText(!restart_->isChecked() ? tr("Loaded. It is used from the next start of the PC.")
-                        : st_.err == AOP_GXE_OK && st_.state == AOP_GXS_RUNNING ? tr("Loaded, and the PC is restarting. If its screen does not change, press the PC's own reset button.")
-                        : tr("Loaded. Switch the test PC on to use it."));
+        if (phase_ == 4 && f.hdr.seq == seq_) {
+            if (haveL_) link_->send(AOP_NODE_ISA, AOP_VBIOS_CMD);     // which one is loaded now
+            msg_->setText(!restart_->isChecked() ? tr("%1 is used from the next time the PC is switched on.").arg(name_)
+                        : st_.err == AOP_GXE_OK && st_.state == AOP_GXS_RUNNING ? tr("%1 is loaded, and the PC is restarting. If its screen does not change, press the PC's own reset button.").arg(name_)
+                        : tr("%1 is chosen. Switch the test PC on to use it.").arg(name_));
             const bool trouble = st_.err != AOP_GXE_OK && st_.err != AOP_GXE_NO_DESIGN;
             end(trouble ? tr("Loaded, but the card could not start as a graphics card (error %1).").arg(st_.err) : QString());
             return;
@@ -821,9 +962,16 @@ void VideoBios::onFrame(const Frame &f)
         std::memcpy(&s, f.payload.constData(), sizeof s);
         if (s.status != AOP_FWS_OK) { end(tr("The card did not take it (error %1). The one it had before may be gone: load again.").arg(s.status)); return; }
         if (phase_ < 3) { next(); return; }
-        phase_ = 4;
-        const aop_gfx_cmd_t c{uint8_t(restart_->isChecked() ? AOP_GX_ON : AOP_GX_STATUS), uint8_t(st_.flags & AOP_GXF_BUS8), 0};
-        link_->send(AOP_NODE_ISA, AOP_GFX_CMD, &c, sizeof c);
-        wait_.start(8000);
+        if (haveL_) { phase_ = 5; vb(AOP_VB_NAME, place_, name_); } else finish();
+    } else if (f.hdr.type == AOP_VBIOS_LIST && f.payload.size() >= int(sizeof l_)) {
+        std::memcpy(&l_, f.payload.constData(), sizeof l_);
+        haveL_ = true;
+        if (phase_ >= 5 && f.hdr.seq == seq_) {
+            if (l_.err) { end(l_.err == 2 ? tr("That one can't be deleted: it is in use, or it is the one to fall back to.") : tr("The card has no video BIOS in that place.")); return; }
+            if (phase_ == 5) { phase_ = 6; vb(AOP_VB_CHOOSE, place_); }
+            else if (phase_ == 6) finish();
+            else { end({}); return; }
+        }
+        showState();
     }
 }

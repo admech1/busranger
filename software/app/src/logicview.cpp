@@ -204,6 +204,7 @@ void LogicView::paintEvent(QPaintEvent *)
         p.setPen(c);
         p.drawText(QPointF(x + 3, kRulerH + 12), label);
     };
+    drawCursor(mark_, QColor(0xFF, 0x5C, 0x5C), "T");
     drawCursor(curA_, QColor(0x4D, 0xA3, 0xFF), "A");
     drawCursor(curB_, QColor(0xFF, 0xC9, 0x4D), "B");
     if (curA_ >= 0 && curB_ >= 0) {

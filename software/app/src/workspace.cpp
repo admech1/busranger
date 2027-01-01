@@ -8,6 +8,7 @@
 #include <QDragEnterEvent>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -15,6 +16,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
+#include <QWindow>
 #include <QSplitter>
 #include <QStyle>
 #include <QTabBar>
@@ -86,7 +88,7 @@ Panel::Panel(const QString &i, const QString &t, QWidget *content, bool scroll) 
         v->addWidget(s, 1);
     } else v->addWidget(content, 1);
     content->show();
-    setMinimumSize(160, 100);
+    setMinimumSize(160, 84);
     content_ = content;
 }
 
@@ -213,6 +215,13 @@ Workspace::Workspace(QWidget *parent) : QWidget(parent)
         layouts_->setCurrentIndex(0);
     });
 
+    filter_ = new QLineEdit;
+    filter_->setPlaceholderText(tr("Filter panels... (Ctrl+F)"));
+    filter_->setClearButtonEnabled(true);
+    filter_->setToolTip(tr("Type to filter the list of panels below"));
+    connect(filter_, &QLineEdit::textChanged, this, &Workspace::applyFilter);
+    v->addWidget(filter_);
+
     auto *sc = new QScrollArea;
     sc->setFrameShape(QFrame::NoFrame);
     sc->setWidgetResizable(true);
@@ -280,6 +289,7 @@ void Workspace::addGroup(const QString &title, bool folded)
     const auto fold = [head, g](bool f) { g->setVisible(!f); head->setArrowType(f ? Qt::RightArrow : Qt::DownArrow); };
     fold(QSettings().value(key, folded).toBool());
     connect(head, &QToolButton::clicked, this, [g, fold, key] { const bool f = !g->isHidden(); fold(f); QSettings().setValue(key, f); });
+    groups_.push_back({head, g, key, folded, {}});
 }
 
 Panel *Workspace::add(const QString &id, const QString &title, const QString &help, QWidget *content, bool scroll)
@@ -307,9 +317,10 @@ Panel *Workspace::add(const QString &id, const QString &title, const QString &he
     h->addWidget(box);
     h->addWidget(name, 1);
     (groupList_ ? groupList_ : list_)->addWidget(row);
-    connect(box, &QCheckBox::clicked, this, [this, id](bool on) { on ? show(id) : close(id); });
-    connect(name, &QPushButton::clicked, this, [this, id] { show(id); });
-    rows_[id] = {box, name};
+    connect(box, &QCheckBox::clicked, this, [this, id](bool on) { on ? show(id) : close(id); if (on) emit asked(id); });
+    connect(name, &QPushButton::clicked, this, [this, id] { show(id); emit asked(id); });
+    rows_[id] = {row, box, name, title};
+    if (!groups_.isEmpty()) groups_.last().ids << id;
     return p;
 }
 
@@ -320,6 +331,38 @@ void Workspace::setNotYet(const QString &id, const QString &text)
     n->setProperty("later", true);
     n->setText(tr("%1 (later)").arg(n->text()));
     repolish(n);
+}
+
+void Workspace::focusFilter()
+{
+    if (!filter_) return;
+    filter_->setFocus();
+    filter_->selectAll();
+}
+
+void Workspace::applyFilter(const QString &text)
+{
+    const QString q = text.trimmed();
+    const bool filtering = !q.isEmpty();
+    for (auto it = rows_.begin(); it != rows_.end(); ++it) {
+        const bool match = !filtering || it->title.contains(q, Qt::CaseInsensitive) || it->name->text().contains(q, Qt::CaseInsensitive);
+        it->row->setVisible(match);
+    }
+    QSettings s;
+    for (const auto &g : std::as_const(groups_)) {
+        if (!filtering) {
+            const bool f = s.value(g.key, g.defaultFolded).toBool();
+            g.head->setVisible(true);
+            g.body->setVisible(!f);
+            g.head->setArrowType(f ? Qt::RightArrow : Qt::DownArrow);
+        } else {
+            bool any = false;
+            for (const QString &id : g.ids) if (rows_.value(id).row->isVisible()) { any = true; break; }
+            g.head->setVisible(any);
+            g.body->setVisible(any);
+            g.head->setArrowType(Qt::DownArrow);
+        }
+    }
 }
 
 bool Workspace::listRight() const { return QSettings().value("ws/right", false).toBool(); }
@@ -503,6 +546,26 @@ void Workspace::refreshList()
     }
 }
 
+void Workspace::redrawList()
+{
+    refreshList();
+    for (const auto &r : std::as_const(rows_)) { repolish(r.box); r.box->update(); }
+}
+
+// Seen on Windows with two monitors at 125 and 150 %: an open panel's box was drawn empty at the start
+void Workspace::showEvent(QShowEvent *e)
+{
+    QWidget::showEvent(e);
+    if (QWindow *w = window()->windowHandle()) connect(w, &QWindow::screenChanged, this, &Workspace::screenNew, Qt::UniqueConnection);
+    screenNew(screen());
+}
+
+void Workspace::screenNew(QScreen *s)
+{
+    if (s) connect(s, &QScreen::logicalDotsPerInchChanged, this, &Workspace::redrawList, Qt::UniqueConnection);
+    for (int ms : {0, 600}) QTimer::singleShot(ms, this, &Workspace::redrawList);
+}
+
 void Workspace::rebuild()
 {
     if (!started_) return;
@@ -568,6 +631,7 @@ void Workspace::rebuild()
             }
         }
     }
+    setUpdatesEnabled(true);                                 // before the own windows: a panel made a window while this is off stays black
     // Own windows
     for (const QString &id : std::as_const(own_)) {
         Panel *p = panels_[id];
@@ -580,9 +644,9 @@ void Workspace::rebuild()
             p->resize(QSize(820, 620).boundedTo(screen()->availableGeometry().size() - QSize(60, 80)));
             p->move(mapToGlobal(QPoint(260 + 30 * int(own_.indexOf(id)), 60 + 30 * int(own_.indexOf(id)))));
         }
+        p->setUpdatesEnabled(true);
         p->show();
     }
-    setUpdatesEnabled(true);
     refreshList();
     emit changed();
 }

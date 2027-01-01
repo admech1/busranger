@@ -6,7 +6,7 @@
 namespace {
 struct Ev { qint64 t; int pin; int level; };
 struct Pins {
-    int sa[20], sd[8], ior, iow, smemr, smemw, bale, aen, reset, refresh, clk, osc, irq4, spka;
+    int sa[20], sd[8], ior, iow, smemr, smemw, bale, aen, reset, refresh, clk, osc, irq4, spka, tin, probe, tout;
     Pins()
     {
         for (int i = 0; i < 20; i++) sa[i] = isaSignalIndex(QString("SA%1").arg(i));
@@ -15,6 +15,7 @@ struct Pins {
         smemw = isaSignalIndex("SMEMW"); bale = isaSignalIndex("BALE"); aen = isaSignalIndex("AEN");
         reset = isaSignalIndex("RESET"); refresh = isaSignalIndex("REFRESH"); clk = isaSignalIndex("CLK");
         osc = isaSignalIndex("OSC"); irq4 = isaSignalIndex("IRQ4"); spka = isaSignalIndex("SPK_A");
+        tin = isaSignalIndex("TRIG_IN"); probe = isaSignalIndex("PROBE"); tout = isaSignalIndex("TRIG_OUT");
     }
 };
 const Pins &P() { static Pins p; return p; }
@@ -85,9 +86,24 @@ void SimBus::gen(qint64 a, qint64 b, bool running, bool inReset, const QVector<Q
             ev.push_back({t + 12000, P().irq4, 0});
         }
     }
+    // the trigger headers: 1 kHz on the probe and a 50 us pulse on trigger in every 200 ms, as if a signal generator was connected
+    for (qint64 t = (a + 499999) / 500000 * 500000; t < b; t += 500000) ev.push_back({t, P().probe, int(t / 500000 & 1)});
+    for (qint64 t = a / 200000000 * 200000000; t < b; t += 200000000) {
+        if (t >= a) ev.push_back({t, P().tin, 1});
+        if (t + 50000 >= a && t + 50000 < b) ev.push_back({t + 50000, P().tin, 0});
+    }
+    if (outAt >= 0) {
+        if (outAt >= a && outAt < b) ev.push_back({outAt, P().tout, int(!outLow)});
+        if (outAt + 5000 >= a && outAt + 5000 < b) ev.push_back({outAt + 5000, P().tout, int(outLow)});
+    }
+    if (outCode < 0 && outAt < 0 && lvl[P().tout] != int(outLow)) ev.push_back({a, P().tout, int(outLow)});
     // port 80 writes
     for (const auto &pw : postWrites) {
-        const qint64 t = pw.first;
+        const qint64 t = pw.first, off = t + 700 + qint64(outUs) * 1000;
+        if (outCode == 256 || outCode == pw.second) {
+            if (t + 700 >= a && t + 700 < b) ev.push_back({t + 700, P().tout, int(!outLow)});
+            if (off >= a && off < b) ev.push_back({off, P().tout, int(outLow)});
+        }
         if (t < a || t >= b) continue;
         ev.push_back({t, P().bale, 1});
         addr(ev, t + 10, 0x80);

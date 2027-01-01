@@ -19,6 +19,7 @@ public:
     static bool sizeOf(const QString &file, uint32_t *sectors, int *cyls, int *heads, int *spt);
     void setRunning(bool on);
     State state() const { return state_; }
+    bool known() const { return link_ && haveCfg_ && got_; }        // the card has told what it does; before that inUse() is only a guess
     bool inUse() const { return state_ == On && (used_ || st_.in_use); }
     const aop_hdd_status_t &status() const { return st_; }
     QString lastError() const { return error_; }
@@ -34,6 +35,7 @@ public:
 signals:
     void changed();
     void activity(bool write);
+    void sectors(bool write, uint32_t lba, int count, int bad);
     void written();                                  // quiet for a second after a write
     void note(const QString &text);
 private:
@@ -42,14 +44,14 @@ private:
     void config(bool on);
     bool openFile(QString *err);
     uint32_t ident() const;
-    bool mine() const { return !(st_.disk.flags & AOP_HF_PRESENT) || st_.disk.id == ident(); }   // else the PC uses another image than the one open here
+    bool mine() const { return got_ && (!(st_.disk.flags & AOP_HF_PRESENT) || st_.disk.id == ident()); }   // else the PC uses another image than the one open here
     Link *link_ = nullptr;
     QString name_, error_;
     QFile f_;
     uint32_t sectors_ = 0;
     int cyls_ = 0, heads_ = 0, spt_ = 0, port_ = 0;
     uint16_t seg_ = 0xC800;
-    bool ro_ = false, behind_ = false, taken_ = false, used_ = false, asked_ = false, dirty_ = false, haveCfg_ = false;
+    bool ro_ = false, behind_ = false, taken_ = false, used_ = false, asked_ = false, dirty_ = false, haveCfg_ = false, got_ = false;
     State state_ = NoLink;
     aop_hdd_status_t st_{};
     aop_slot_cfg_t cfg_{};

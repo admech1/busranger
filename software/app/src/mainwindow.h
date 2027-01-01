@@ -25,6 +25,8 @@ class BoardTest;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
+    friend class AiBridge;                            // AI assistants
+    class AiBridge *ai_ = nullptr;
 public:
     void autoStart();                                 // last disks back in, connect to the card
     explicit MainWindow(QWidget *parent = nullptr);
@@ -37,6 +39,7 @@ protected:
     void closeEvent(QCloseEvent *e) override;
 
 private:
+    void chooseLanguage(const QString &code);
     QWidget *buildPostPanel();
     QWidget *buildPowerPanel();
     QWidget *buildCentre();
@@ -104,6 +107,8 @@ private:
     class RipplePanel *ripple_ = nullptr;      // R53
     class SerialPanel *serial_ = nullptr;      // R57
     class SnoopPanel *snoop_ = nullptr;        // monitor v8: CMOS / LPT / KBC / POST ports / ROM snoop
+    class SidPanel *sid_ = nullptr;           // C64 sound chips in the tester board
+    class FaultPanel *faults_ = nullptr;      // finds stuck and shorted bus lines
     class CapturePanel *capture_ = nullptr;    // rev 15: USB 2.0 / Ethernet stream
     void simPostTable(bool on);   // the simulated BIOS has its own code meanings
     QMap<int, QString> savedDecode_;
@@ -172,8 +177,11 @@ private:
     class FloppyDebug *floppyDebug_ = nullptr;
     class HddServer *hddSrv_ = nullptr;
     class Lamp *lampHdd_ = nullptr;
+    class DiskActivity *diskAct_ = nullptr;
     class SlotCom *com_ = nullptr;
     class MouseCapture *mouse_ = nullptr;
+    class DocsPanel *docs_ = nullptr;
+    class CardMenu *menu_ = nullptr;
     class StartUp *startUp_ = nullptr;
     class RomEmu *romEmu_ = nullptr;
     class BiosTools *bios_ = nullptr;
@@ -187,6 +195,10 @@ private:
     QLabel *pcState_ = nullptr;
     QList<QAction *> quickSense_;
     QAction *quickIsa_ = nullptr;
+    QAction *quickReset_ = nullptr;
+    void updateConnectionUi();
+    void exportEvents();
+    void showShortcuts();
 
     // toolbar / status
     QComboBox *source_ = nullptr, *machine_ = nullptr, *rate_ = nullptr;

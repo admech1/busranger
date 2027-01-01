@@ -92,6 +92,13 @@ enum aop_type {
     AOP_HDD_DONE          = 0x0130,
     AOP_MOUSE             = 0x0131,
     AOP_SLOT_SAVE         = 0x0132,
+    AOP_VBIOS_CMD         = 0x0133,
+    AOP_VBIOS_LIST        = 0x0134,
+    AOP_MENU_KEY          = 0x0135,
+    AOP_MENU_CFG          = 0x0136,
+    AOP_MENU_STATUS       = 0x0137,
+    AOP_NET_CFG           = 0x0140,   /* 0138 / 0139: node BIOS, see below */
+    AOP_NET_STATUS        = 0x0141,
     /* sense board */
     AOP_RAIL_SAMPLES      = 0x0200,
     AOP_POWER_STATE       = 0x0201,
@@ -125,6 +132,13 @@ enum aop_type {
     AOP_FDRIVE_STATUS     = 0x0606,
     AOP_FDRIVE_DATA       = 0x0607,
     AOP_FDRIVE_READ       = 0x0608,
+    AOP_FLOPPY_CMD        = 0x0138,   /* node BIOS: a real floppy drive by hand */
+    AOP_FLOPPY_LINES      = 0x0139,
+    AOP_FLOPPY_REC        = 0x013A,   /* trigger on a floppy line, record all of them */
+    AOP_FLOPPY_REC_STATUS = 0x013B,
+    AOP_FLOPPY_REC_READ   = 0x013C,
+    AOP_FLOPPY_REC_DATA   = 0x013D,
+    AOP_FLOPPY_SYNC       = 0x013E,   /* node ISA: the bus capture was marked */
     /* ISA <-> sense link */
     AOP_ISA_READY         = 0x0300,
     AOP_ISA_RESET_REQ     = 0x0301,
@@ -140,9 +154,16 @@ enum aop_type {
     AOP_WIFI_AP           = 0x0501,
     AOP_WIFI_SCAN_DONE    = 0x0502,
     AOP_WIFI_STATUS       = 0x0503,
+    AOP_WIFI_CFG          = 0x0504,
+    AOP_WIFI_NET          = 0x0505,
     AOP_KBD_REPORT        = 0x0510,
     AOP_KBD_STATUS        = 0x0511,
-    AOP_KBD_HELLO         = 0x0512
+    AOP_KBD_HELLO         = 0x0512,
+    AOP_KBD_HERE          = 0x0513,
+    AOP_BT_CMD            = 0x0520,
+    AOP_BT_STATUS         = 0x0521,
+    AOP_BT_DEVICE         = 0x0522,
+    AOP_BT_DONE           = 0x0523
 };
 
 /* Rail indices used in every sense-board message */
@@ -650,6 +671,29 @@ typedef struct {
     uint16_t port;
 } aop_stream_status_t;
 
+/* ---- the card's own Ethernet address (firmware 0.1.32, FPGA design 8) ----
+ * NET_CFG (empty = only ask) sets and keeps it; answered with NET_STATUS (same seq), which also comes by itself when something changes. Until DHCP has
+ * answered, and when nobody does, the card uses 169.254.x.y from its serial number, so a direct cable works without any setup.
+ * On the network: the 16 bytes "ISA15ASK" + 8 (any) as UDP to the card's port, broadcast or not, are answered with "ISA15IAM" + aop_net_status_t. Only
+ * asking is possible that way: nothing on the network can change the card. */
+enum aop_net_mode { AOP_NM_AUTO = 0 /* DHCP */, AOP_NM_FIXED = 1 };
+typedef struct {
+    uint8_t mode, reserved[3];               /* enum aop_net_mode */
+    uint8_t ip[4], mask[4], gateway[4], dns[4];   /* used with AOP_NM_FIXED; gateway and dns 0 = none */
+    char    name[16];                        /* given to the DHCP server: letters, digits, '-'; NUL terminated, empty = BUSRANGER */
+} aop_net_cfg_t;
+enum aop_net_state { AOP_NS_OFF = 0 /* PC off or no FPGA design */, AOP_NS_NO_CABLE, AOP_NS_SLOW /* link below 1000 Mbit/s: this card can't use it */, AOP_NS_ASKING /* DHCP */,
+                     AOP_NS_DHCP /* address from the network */, AOP_NS_FIXED, AOP_NS_SELF /* nobody answered: 169.254.x.y, still asking now and then */,
+                     AOP_NS_OLD /* FPGA design before 8: no DHCP, address as set or 169.254.x.y */, AOP_NS_NO_PHY };
+enum aop_net_err { AOP_NE_OK = 0, AOP_NE_IP, AOP_NE_MASK, AOP_NE_GATEWAY, AOP_NE_NAME, AOP_NE_DNS };   /* not taken, nothing changed */
+typedef struct {
+    uint8_t  err, state, speed /* 0 none, 1 = 10, 2 = 100, 3 = 1000 Mbit/s */, wifi_state /* enum aop_wifi_state, FF = no radio */;
+    aop_net_cfg_t cfg;
+    uint8_t  ip[4], mask[4], gateway[4], dns[4], server[4];   /* in use now; server = who gave the address */
+    uint8_t  mac[6], wifi_ip[4];
+    uint32_t lease_s;                        /* left, FFFFFFFF = for ever or not from DHCP */
+} aop_net_status_t;
+
 /* ---- graphics card design (rev 15.1, docs/software/ET4000_GRAPHICS.md) ----
  * GFX_CMD host->ISA, answered with GFX_STATUS (same seq). The video BIOS image arrives with FW_BEGIN / CHUNK / END, target 2. */
 #define AOP_GFX_BIOS_SIZE 32768u
@@ -666,6 +710,30 @@ typedef struct {
     uint16_t loaded;                         /* bytes in the card's memory chip */
     uint8_t  frames, reserved;               /* counts vertical retraces */
 } aop_gfx_status_t;
+/* The card keeps up to 8 video BIOSes. FW_BEGIN's reserved[0] = place to store in (0-7, older programs send 0). Place 0 must be filled: it is the one to
+ * fall back to. VBIOS_CMD (empty = only ask) is answered with VBIOS_LIST (same seq). A chosen one gets one start: if the PC does not get as far as its
+ * option ROMs with it, the earlier one is back at the next power-on. Only with the card's boot ROM on (AOP_SD_HDD or AOP_SD_CARDBIOS), which reports it;
+ * without it the choice simply stays. */
+#define AOP_VBIOS_PLACES 8u
+enum aop_vbios_op { AOP_VB_LIST = 0, AOP_VB_NAME, AOP_VB_DELETE, AOP_VB_CHOOSE };
+typedef struct { uint8_t op, slot, reserved[2]; char name[24]; } aop_vbios_cmd_t;
+typedef struct {
+    uint8_t err /* 1 = no such image, 2 = in use */, chosen, loaded /* FF = none */, places;
+    struct { uint32_t crc32; char name[24]; } slot[AOP_VBIOS_PLACES];   /* crc32 and name 0 = empty */
+} aop_vbios_list_t;
+/* The lines of the card BIOS's menu that no other message has. MENU_CFG (empty = only ask) sets and keeps them, from the PC's next start on; answered with
+ * MENU_STATUS (same seq). */
+typedef struct {
+    uint8_t boot;     /* 0 A: then the card's disk, 1 the card's disk then A:, 2 as the PC's BIOS decides */
+    uint8_t place;    /* card's disk: 0 as HDD_MOUNT says, 1 first, 2 behind the PC's own */
+    uint8_t screens;  /* b0 no card BIOS screen, b1 no video BIOS screen */
+    uint8_t reserved;
+} aop_menu_cfg_t;
+enum aop_menu_flags { AOP_MF_ON = 1 /* card BIOS on (AOP_SD_CARDBIOS) */, AOP_MF_BACK = 2 /* the video BIOS chosen last did not start the PC: the earlier one is back */,
+                      AOP_MF_TRIAL = 4 /* the chosen one has not started the PC yet */ };
+typedef struct { uint8_t err /* 1 = value not possible, nothing changed */, flags, reserved[2]; aop_menu_cfg_t cfg; } aop_menu_status_t;
+/* MENU_KEY {key u8} (host -> ISA, no answer): for the card BIOS's menu, 'X' opens it, 1 up, 2 down, 3 left, 4 right, 5 Enter, 6 Esc. Only taken until a
+ * key comes from the PC's own keyboard port. */
 
 /* ---- slot devices of the rev 15 debug design: the card as a serial port, floppy controller and ROM ----
  * They DRIVE the slot. Off until SLOT_CFG switches them on, and off again when RP1 restarts; a PC power cycle keeps them.
@@ -674,7 +742,8 @@ typedef struct {
  * unanswered request, and gives up after AOP_DISK_TIMEOUT_MS. */
 #define AOP_DISK_TIMEOUT_MS 1500u
 #define AOP_SLOT_ROM_SIZE   8192u
-enum aop_slot_dev { AOP_SD_COM = 1, AOP_SD_FLOPPY = 2, AOP_SD_ROM = 4, AOP_SD_HDD = 8 /* hard disk with its own option ROM; not together with AOP_SD_ROM */ };
+enum aop_slot_dev { AOP_SD_COM = 1, AOP_SD_FLOPPY = 2, AOP_SD_ROM = 4, AOP_SD_HDD = 8 /* hard disk with its own option ROM; not together with AOP_SD_ROM */,
+                    AOP_SD_CARDBIOS = 16 /* start-up picture and menu, in the same option ROM; not together with AOP_SD_ROM either */ };
 enum aop_slot_opt { AOP_SO_DIR3F7 = 1 /* also answer reads of 3F7 (disk change). Off if an old hard disk card answers there too */,
                     AOP_SO_FDC370 = 2 /* floppy controller at 370 instead of 3F0 */, AOP_SO_FASTDMA = 4 /* 2 us per byte instead of 15 */,
                     AOP_SO_MOUSE = 8 /* the serial port is a Microsoft mouse, moved with MOUSE; SLOT_COM does nothing then */ };
@@ -756,7 +825,11 @@ enum aop_romemu_kind { AOP_RK_ROM = 0 /* writes are ignored */, AOP_RK_BYTE /* 2
 enum aop_romemu_flags { AOP_RF_AUTO = 1 /* load and arm at power-up */, AOP_RF_REPORT = 2 /* report writes */ };
 enum aop_romemu_state { AOP_RS_IDLE = 0, AOP_RS_WAIT /* armed, no supply on the socket */, AOP_RS_ON, AOP_RS_DUMPING };
 enum aop_romemu_err { AOP_RX_OK = 0, AOP_RX_SIZE, AOP_RX_CRC, AOP_RX_BUSY, AOP_RX_PC_ON /* socket has a supply */, AOP_RX_NO_IMAGE, AOP_RX_UNSTABLE /* two reads differ */,
-                      AOP_RX_FLASH };
+                      AOP_RX_FLASH,
+                      /* only from FLOPPY_CMD: */
+                      AOP_RX_NOT_ON /* send ON first */, AOP_RX_REFUSED /* not in this mode, line or key */, AOP_RX_PROTECTED /* disk is write protected */,
+                      AOP_RX_NO_INDEX /* no turning disk seen */, AOP_RX_NO_TRACK0 /* 90 steps and no track 0 */, AOP_RX_ADAPTOR /* lines don't look like the adaptor */,
+                      AOP_RX_SILENT /* switched off: no command for 3 s */ };
 #define AOP_ROMEMU_MAX (256u * 1024u)
 typedef struct {
     uint8_t  op, kind, flags, sector_log2;   /* sector 12 = 4 KB, 16 = 64 KB */
@@ -795,6 +868,80 @@ typedef struct {
     uint16_t dirty;                          /* 4 KB blocks not in flash yet */
     uint8_t  lines, reserved;                /* b0 selected, b1 motor */
 } aop_fdrive_status_t;
+
+/* ---- floppy drive by hand (rev 15 and later, node BIOS, fw-rom 0.3) ----
+ * Module on Board 2: controller adaptor rev B (mode 1, the card drives a real drive) or tap rev B (mode 2, the card only listens between a PC and
+ * its drive). Excludes the ROM emulator and the floppy drive emulator. Every FLOPPY_CMD is answered with FLOPPY_LINES; the same message also comes
+ * unasked every 100 ms while on, and once more when it switched itself off. err: enum aop_romemu_err; in the unasked messages it is the
+ * result of the last STEP / TRACK0 / WRITE, which go on after their answer (BUSY for commands that would disturb them).
+ * While on, any FLOPPY_CMD (STATUS is enough) has to come every 3 s, or all lines are released. */
+enum aop_floppy_op { AOP_FO_STATUS = 0, AOP_FO_ON /* mode */, AOP_FO_OFF, AOP_FO_SET /* mask, lines */, AOP_FO_STEP /* steps 1-90, step_us, flags */,
+                     AOP_FO_TRACK0 /* step_us; gives up after 90 steps */, AOP_FO_WRITE /* key; write gate from index to index: ERASES the track */ };
+enum aop_floppy_mode { AOP_FM_OFF = 0, AOP_FM_CONTROLLER = 1, AOP_FM_TAP = 2 };
+enum aop_floppy_flags { AOP_FLF_IN = 1 /* STEP: towards the middle, higher track numbers */ };
+enum aop_floppy_line {   /* bits of lines, mask, changed; 1 = active (the wire is low). 0-9 to the drive, 10-14 from it */
+    AOP_FL_DENSITY = 1 << 0, AOP_FL_MOTOR_A = 1 << 1, AOP_FL_SELECT_B = 1 << 2, AOP_FL_SELECT_A = 1 << 3, AOP_FL_MOTOR_B = 1 << 4,
+    AOP_FL_DIR = 1 << 5, AOP_FL_STEP = 1 << 6, AOP_FL_WDATA = 1 << 7, AOP_FL_WGATE = 1 << 8, AOP_FL_SIDE1 = 1 << 9,
+    AOP_FL_INDEX = 1 << 10, AOP_FL_TRACK0 = 1 << 11, AOP_FL_WPROT = 1 << 12, AOP_FL_RDATA = 1 << 13, AOP_FL_DSKCHG = 1 << 14 };
+#define AOP_FLOPPY_WRITE_KEY 0x45544952u
+typedef struct {
+    uint8_t  op, mode, flags, pct /* 0 */;
+    uint16_t mask, lines;                    /* SET: WDATA and WGATE are refused */
+    uint16_t steps, step_us;                 /* step_us 1000-65535, 0 = 6000 */
+    uint32_t key;
+} aop_floppy_cmd_t;
+typedef struct {
+    uint8_t  err, on, mode, supported;       /* supported: b0 controller, b1 tap */
+    uint16_t lines, changed;                 /* changed: any edge since the last FLOPPY_LINES, also ones shorter than 100 ms */
+    int16_t  cyl;                            /* -1 = unknown until track 0 was seen; also after a change of drive */
+    uint16_t rpm_x10;                        /* 0 = no index pulses */
+    uint32_t steps, rd_pulses;               /* steps since ON; read data pulses in the last full turn */
+} aop_floppy_lines_t;
+
+/* Recording (fw-rom 0.4), in both modes while FLOPPY_CMD is on; keep sending FLOPPY_CMD STATUS, the 3 s rule stays.
+ * FLOPPY_REC is answered with FLOPPY_REC_STATUS, which also comes unasked at the trigger and at the end. The recording stays readable, also after
+ * OFF, until the next ARM or until the BIOS or floppy drive emulator needs the memory. ARM throws away a BIOS image that is only in the module's RAM.
+ * FLOPPY_REC_READ is aop_romemu_read_t {offset, len <= 1008} in 0..bytes, answered with FLOPPY_REC_DATA {offset u32, bytes}, or a FLOPPY_REC_STATUS
+ * with an error. Decode the whole recording with aop_floppyrec_decode(). */
+enum aop_frec_op { AOP_FR_STATUS = 0, AOP_FR_ARM, AOP_FR_STOP /* keeps what is there */, AOP_FR_NOW /* trigger now */ };
+enum aop_frec_state { AOP_FRS_NONE = 0, AOP_FRS_ARMED, AOP_FRS_TRIGGERED, AOP_FRS_DONE };
+enum aop_frec_flags { AOP_FRF_BUS = 1 /* also a pulse on the card's trigger out, which the bus capture sees; answered by FLOPPY_SYNC */ };
+#define AOP_FREC_UNIT_NS 20u
+#define AOP_FREC_BLOCK   1024u
+#define AOP_FREC_BLOCKS  256u
+#define AOP_FREC_WINDOW_MAX 20000000u
+typedef struct {
+    uint8_t  op, pre_pct /* 0-90: share of window and memory kept for before the trigger */, flags, reserved;
+    uint16_t on_active, on_release;          /* trigger: a line becomes active / is released; several = any of them */
+    uint16_t need_mask, need_lines;          /* only while these lines have these levels, e.g. SELECT_A and SIDE1 */
+    uint16_t record;                         /* lines to record. RDATA, WDATA: pulses only, and only outside / during WGATE */
+    int16_t  cyl;                            /* only while the heads are on this track, -1 = any. Up to 0.1 ms behind a step */
+    uint16_t nth, reserved2;                 /* the nth such event, 0 = 1 */
+    uint32_t window_us;                      /* 1000 to AOP_FREC_WINDOW_MAX, before and after together */
+} aop_floppy_rec_t;
+typedef struct {
+    uint8_t  err, state, pre_pct, flags;
+    uint16_t unit_ns, why;                   /* why: lines whose edge was the trigger, 0 = NOW */
+    uint32_t bytes;                          /* to read, whole blocks */
+    uint32_t window_us;
+    uint64_t t_start, t_trig, t_end;         /* units since ARM. The start may be earlier than the window needs: cut it off */
+    uint32_t lost;                           /* read data pulses the hardware counter saw and the recording did not */
+    uint8_t  full, reserved[3];              /* 1 = memory was full before the window ended */
+} aop_floppy_rec_status_t;
+typedef struct {                             /* node ISA, after a trigger with AOP_FRF_BUS */
+    uint8_t  err;                            /* 0 = TRIG_OUT pulsed, 1 = the FPGA design or board has no trigger out */
+    uint8_t  reserved[3];
+    uint32_t delay_ns;                       /* the pulse on TRIG_OUT came this much after the floppy trigger (+-5 us, TO CHECK) */
+} aop_floppy_sync_t;
+/* A recording = blocks of AOP_FREC_BLOCK bytes, oldest first, each {u64 time, u32 number, u16 lines, u16 used} and 504 words u16, "used" of them valid.
+ *   0ttt tttt tttt tttt              a data pulse t units after the event before it: RDATA, or WDATA while WGATE is active
+ *   1ttt tttt tttt tttt  0lll....    line change t units later, lines after it
+ *   1ttt tttt tttt tttt  1hhh.... l  the same, t + (h << 15) units
+ * The first event of a block counts from the block's time. */
+typedef struct { uint64_t t; uint32_t seq; uint16_t lines, used; } aop_frec_block_t;
+enum aop_frec_kind { AOP_FRK_START = 0 /* lines at the start of a block */, AOP_FRK_CHANGE, AOP_FRK_RDATA, AOP_FRK_WDATA };
+typedef void (*aop_frec_cb)(void *ctx, uint64_t t, uint16_t lines, uint8_t kind);
+int aop_floppyrec_decode(const uint8_t *data, uint32_t bytes, aop_frec_cb cb, void *ctx);   /* number of events, -1 = damaged */
 
 /* ---- logic analyser / pin capture (REQUESTS R4, R5) ----
  * Pin ids = index in the app's ISA signal table (app/src/isasignals.cpp), max 128. */
@@ -841,7 +988,7 @@ enum aop_wifi_scan_status { AOP_WSS_OK = 0, AOP_WSS_FAILED = 1, AOP_WSS_BUSY = 2
 typedef struct { uint8_t status; uint8_t reserved; uint16_t count; uint32_t ms; } aop_wifi_scan_done_t;
 /* WIFI_STATUS: empty request, this answer. */
 enum aop_wifi_state { AOP_WS_OFF = 0, AOP_WS_SCANNING = 1, AOP_WS_KBD_LINK = 2 /* on, for the adapter; no network */,
-                      AOP_WS_JOINING = 3, AOP_WS_JOINED = 4 /* 3 and 4: reserved, no firmware joins a network yet */ };
+                      AOP_WS_JOINING = 3, AOP_WS_JOINED = 4 /* fw-radio 0.3 on, see WIFI_CFG */ };
 typedef struct {
     uint8_t  state;           /* enum aop_wifi_state */
     uint8_t  channel;         /* 0 = Wi-Fi off */
@@ -853,6 +1000,38 @@ typedef struct {
     uint16_t reset_reason;    /* ESP-IDF esp_reset_reason_t */
     uint32_t uptime_s, free_heap;
 } aop_wifi_status_t;
+
+/* WIFI_CFG host -> radio (empty = only ask), answered with WIFI_NET (same seq), which is also sent by itself on changes (to the card). Kept in the ESP32. The password goes in
+ * and never comes out: WIFI_NET only says that there is one. */
+enum aop_wifi_op { AOP_WO_ASK = 0, AOP_WO_JOIN /* this network, now and at every start */, AOP_WO_OFF, AOP_WO_ON, AOP_WO_FORGET, AOP_WO_ADDRESS /* only mode and addresses */ };
+typedef struct {
+    uint8_t op, mode;         /* enum aop_wifi_op, enum aop_net_mode */
+    uint8_t ssid_len, pass_len;   /* pass_len 0 = open network, 8-63 */
+    char    ssid[32], pass[64];
+    uint8_t ip[4], mask[4], gateway[4], dns[4];
+} aop_wifi_cfg_t;
+enum aop_wifi_why { AOP_WY_OK = 0, AOP_WY_NOT_FOUND, AOP_WY_PASSWORD, AOP_WY_NO_ADDRESS, AOP_WY_LOST, AOP_WY_BAD /* values not possible, nothing changed */ };
+typedef struct {
+    uint8_t state, why, on, mode;    /* enum aop_wifi_state; aop_wifi_why of the last try; wanted on; aop_net_mode */
+    uint8_t channel; int8_t rssi_dbm; uint8_t has_pass, ssid_len;
+    char    ssid[32];
+    uint8_t ip[4], mask[4], gateway[4], dns[4], mac[6], reserved[2];
+} aop_wifi_net_t;
+/* Bluetooth Low Energy (the ESP32-C3 has no classic Bluetooth): one keyboard, which types on the PC under test through the keyboard module.
+ * BT_CMD (empty = only ask) is answered with BT_STATUS (same seq), which is also sent by itself on changes (to the card). A search gives one BT_DEVICE each, then BT_DONE. */
+enum aop_bt_op { AOP_BO_ASK = 0, AOP_BO_ON, AOP_BO_OFF, AOP_BO_SEARCH /* 8 s */, AOP_BO_PAIR /* addr, type, name from BT_DEVICE; kept */, AOP_BO_FORGET };
+typedef struct { uint8_t op, type, addr[6]; char name[24]; } aop_bt_cmd_t;
+enum aop_bt_state { AOP_BS_OFF = 0, AOP_BS_ON /* nothing paired */, AOP_BS_SEARCHING, AOP_BS_WAITING /* for the paired keyboard */, AOP_BS_PAIRING, AOP_BS_CONNECTED };
+enum aop_bt_err { AOP_BE_OK = 0, AOP_BE_BUSY, AOP_BE_CONNECT, AOP_BE_PAIR, AOP_BE_NO_KEYBOARD /* it has no keys we understand */, AOP_BE_RADIO };
+typedef struct {
+    uint8_t  err, state, paired, battery;    /* battery in %, FF = not told */
+    uint32_t passkey;                        /* not 0: type these six digits (with leading zeros) and Enter on the Bluetooth keyboard */
+    uint8_t  type, addr[6]; int8_t rssi_dbm;
+    char     name[24];                       /* NUL terminated */
+} aop_bt_status_t;
+enum aop_bt_kind { AOP_BK_OTHER = 0, AOP_BK_KEYBOARD = 1, AOP_BK_MOUSE = 2 };
+typedef struct { uint8_t index, kind, type, addr[6]; int8_t rssi_dbm; char name[24]; } aop_bt_device_t;
+typedef struct { uint8_t err, count; } aop_bt_done_t;
 
 /* ---- keyboard for the PC under test (R59) ----
  * The whole key state is sent, on every change and every 300 ms while a key is down. No report for 1 s releases all
@@ -881,6 +1060,8 @@ typedef struct {
 /* KBD_HELLO: adapter -> broadcast, once a second and when leds changes. leds: b0 Scroll, b1 Num, b2 Caps; b3 the adapter is the PC's keyboard now;
  * b4 there is a real keyboard on it too; b5 the PC is off; b6-7 the PC's keyboard port: 0 not known yet, 1 XT, 2 AT */
 typedef struct { uint8_t fw_major, fw_minor, fw_patch, leds; } aop_kbd_hello_t;
+/* KBD_HERE {channel u8}: radio -> adapter, the answer to every hello (fw-radio 0.3); the channel, as a neighbouring one can be heard too. With Wi-Fi joined the radio must stay on that network's channel; an adapter
+ * (fw-kbd 0.3) that hears no radio tries the channels 1 to 13 in turn and goes to the one in the answer. */
 
 #pragma pack(pop)
 

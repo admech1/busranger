@@ -1,4 +1,5 @@
 #include "cardpanels.h"
+#include "keylayout.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -147,91 +148,6 @@ void ConnPanel::onFrame(const Frame &f)
     }
 }
 
-// ================================================================ network
-NetPanel::NetPanel(QWidget *parent) : QWidget(parent)
-{
-    auto *v = new QVBoxLayout(this);
-    v->addWidget(muted(tr("Plug the card's network jack into this computer or into the same gigabit switch. The card's picture and the fast bus capture come through it.")));
-    now_ = new QLabel;
-    now_->setWordWrap(true);
-    now_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    v->addWidget(now_);
-    auto *box = new QGroupBox(tr("Card's address"));
-    auto *g = new QGridLayout(box);
-    ip_ = new QLineEdit;
-    port_ = new QLineEdit;
-    port_->setValidator(new QIntValidator(1, 65535, port_));
-    port_->setMaximumWidth(80);
-    g->addWidget(new QLabel(tr("Address")), 0, 0);
-    g->addWidget(ip_, 0, 1);
-    g->addWidget(new QLabel(tr("Port")), 0, 2);
-    g->addWidget(port_, 0, 3);
-    set_ = new QPushButton(tr("Send to the card"));
-    connect(set_, &QPushButton::clicked, this, [this] {
-        const QHostAddress a(ip_->text().trimmed());
-        const uint p = port_->text().toUInt();
-        if (a.protocol() != QAbstractSocket::IPv4Protocol || a.isNull() || a.isBroadcast() || a.isMulticast() || !p) { show(tr("Type an address such as 169.254.15.15 and a port such as 5015."), false); return; }
-        if (!link_ || !have_) return;
-        aop_stream_cfg_t c{};
-        c.sources = st_.sources; c.dest = st_.dest; c.kinds = st_.kinds;   // leave the rest as it is
-        c.flags = AOP_STF_IP;
-        const quint32 n = a.toIPv4Address();
-        for (int i = 0; i < 4; i++) c.ip[i] = uint8_t(n >> (24 - 8 * i));
-        c.port = uint16_t(p);
-        sent_ = true;
-        link_->send(AOP_NODE_ISA, AOP_STREAM_CFG, &c, sizeof c);
-    });
-    use_ = new QPushButton(tr("Use this address for the picture"));
-    connect(use_, &QPushButton::clicked, this, [this] {
-        QSettings().setValue("screen/address", QString("%1:%2").arg(ipText(st_.ip)).arg(st_.port));
-        show(tr("The Screen panel looks for the picture at %1 now.").arg(ipText(st_.ip)), true);
-        emit addressChanged();
-    });
-    g->addWidget(set_, 1, 1);
-    g->addWidget(use_, 1, 2, 1, 2);
-    v->addWidget(box);
-    msg_ = new QLabel;
-    msg_->setWordWrap(true);
-    v->addWidget(msg_);
-    auto *later = new QGroupBox(tr("Not working yet"));
-    auto *lv = new QVBoxLayout(later);
-    for (const QString &t : {tr("Find the card by itself and set up this computer's network adapter"), tr("Keep the card's address after it is switched off"), tr("Give the test PC a network card (NE2000)")}) {
-        auto *c = new QCheckBox(t);
-        c->setEnabled(false);
-        lv->addWidget(c);
-    }
-    v->addWidget(later);
-    v->addStretch(1);
-    setLink(nullptr);
-}
-
-void NetPanel::show(const QString &t, bool good) { msg_->setStyleSheet(good ? "color:#4CC36A;" : "color:#FFB040;"); msg_->setText(t); }
-
-void NetPanel::setLink(Link *l)
-{
-    link_ = l;
-    have_ = sent_ = false;
-    now_->setText(l ? tr("This card has not told its network address. Only cards with a network jack do.") : tr("Not connected."));
-    set_->setEnabled(false);
-    use_->setEnabled(false);
-    msg_->clear();
-}
-
-void NetPanel::onFrame(const Frame &f)
-{
-    if (f.hdr.type != AOP_STREAM_STATUS || !take(f, st_)) return;
-    if (!st_.gateware) { now_->setText(tr("The card's network starts together with the test PC.")); set_->setEnabled(false); use_->setEnabled(false); return; }
-    QString mac;
-    for (int i = 0; i < 6; i++) mac += QString("%1%2").arg(i ? ":" : "").arg(st_.mac[i], 2, 16, QChar('0')).toUpper();
-    now_->setText(tr("Link: <b>%1</b><br>Address: <b>%2</b>, port %3<br>Hardware address: %4<br>Packets sent: %5, lost by the card: %6")
-                      .arg(!(st_.net & 1) ? tr("no cable, or the other end is off") : st_.net & 2 ? tr("gigabit") : tr("too slow, gigabit needed"), ipText(st_.ip)).arg(st_.port).arg(mac).arg(st_.datagrams).arg(st_.drops));
-    if (!have_) { ip_->setText(ipText(st_.ip)); port_->setText(QString::number(st_.port)); }
-    have_ = true;
-    set_->setEnabled(true);
-    use_->setEnabled(true);
-    if (sent_) { sent_ = false; const bool ok = ipText(st_.ip) == QHostAddress(ip_->text().trimmed()).toString() && st_.port == port_->text().toUInt(); show(ok ? tr("The card uses this address until it is switched off.") : tr("The card did not take this address."), ok); }
-}
-
 // ================================================================ keyboard and mouse
 void InputPanel::showMouse()
 {
@@ -266,6 +182,21 @@ InputPanel::InputPanel(MouseCapture *mouse, QWidget *parent) : QWidget(parent), 
     h->addWidget(go);
     h->addStretch(1);
     k->addLayout(h);
+    auto *g = new QGridLayout;
+    mine_ = new QComboBox;
+    pc_ = new QComboBox;
+    for (auto *c : {mine_, pc_}) { c->addItem(tr("US (QWERTY)")); c->addItem(tr("German (QWERTZ)")); }
+    mine_->setToolTip(tr("What is printed on the keys of this computer's keyboard"));
+    pc_->setToolTip(tr("BIOS setup and DOS by itself take every keyboard for a US one. Choose German when the test PC has loaded KEYB GR or a German Windows."));
+    g->addWidget(new QLabel(tr("This computer's keyboard")), 0, 0);
+    g->addWidget(mine_, 0, 1);
+    g->addWidget(new QLabel(tr("The test PC expects")), 1, 0);
+    g->addWidget(pc_, 1, 1);
+    g->addWidget(muted(tr("The test PC gets the characters that are printed on your keys.")), 2, 0, 1, 2);
+    g->setColumnStretch(1, 1);
+    k->addLayout(g);
+    showLayout();
+    for (auto *c : {mine_, pc_}) connect(c, qOverload<int>(&QComboBox::activated), this, [this] { kl::set(kl::Layout(mine_->currentIndex()), kl::Layout(pc_->currentIndex())); });
     v->addWidget(kb);
     auto *ms = new QGroupBox(tr("Mouse"));
     auto *m = new QGridLayout(ms);
@@ -296,6 +227,7 @@ InputPanel::InputPanel(MouseCapture *mouse, QWidget *parent) : QWidget(parent), 
     v->addStretch(1);
     setTaken(false);
 }
+void InputPanel::showLayout() { mine_->setCurrentIndex(kl::mine()); pc_->setCurrentIndex(kl::testPc()); }
 void InputPanel::setKeyboard(const QString &t, bool good) { kbd_->setStyleSheet(good ? "color:#4CC36A;" : "color:#FFB040;"); kbd_->setText(t); }
 void InputPanel::setTaken(bool on) { state_->setText(on ? tr("<b>Your keys go to the test PC now.</b> Right Ctrl gives them back.") : tr("Your keys stay on this computer.")); if (!on) kbd_->clear(); }
 
@@ -359,6 +291,7 @@ void StartUp::show()
     if (cfg_.devices & AOP_SD_HDD) l << tr("hard disk");
     if (cfg_.devices & AOP_SD_COM) l << (cfg_.options & AOP_SO_MOUSE ? tr("mouse on COM%1") : tr("serial port COM%1")).arg(cfg_.com_port + 1);
     if (cfg_.devices & AOP_SD_ROM) l << tr("option ROM");
+    if (cfg_.devices & AOP_SD_CARDBIOS) l << tr("start-up screens and menu");
     now_->setText(!link_ ? tr("Not connected.") : !have_ ? tr("Needs a rev 15 or later card.") : l.isEmpty() ? tr("Set up now: nothing.") : tr("Set up now: <b>%1</b>.").arg(l.join(", ")));
     keep_->setEnabled(have_ && !l.isEmpty());
     forget_->setEnabled(have_);

@@ -36,13 +36,20 @@ SerialLink::SerialLink(const QString &port, QObject *parent) : Link(parent)
     port_.setBaudRate(2000000);   // ignored by USB CDC; matters only for a USB-UART adapter on the Cat6 link
     connect(&port_, &QSerialPort::readyRead, this, [this] { feed(port_.readAll()); });
     connect(&port_, &QSerialPort::errorOccurred, this, [this](QSerialPort::SerialPortError e) {
-        if (e != QSerialPort::NoError)
-            emit status(tr("%1: %2").arg(port_.portName(), port_.errorString()));
+        if (e == QSerialPort::NoError) return;
+        const QString msg = tr("%1: %2").arg(port_.portName(), port_.errorString());
+        emit status(msg);
+        if (!lost_ && port_.isOpen() &&
+            (e == QSerialPort::ResourceError || e == QSerialPort::DeviceNotFoundError || e == QSerialPort::PermissionError)) {
+            lost_ = true;
+            emit connectionLost(msg);
+        }
     });
 }
 
 bool SerialLink::open()
 {
+    lost_ = false;
     if (!port_.open(QIODevice::ReadWrite)) {
         emit status(tr("Cannot open %1: %2").arg(port_.portName(), port_.errorString()));
         return false;

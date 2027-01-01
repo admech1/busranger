@@ -197,6 +197,9 @@ void CapSim::cycle(std::vector<uint8_t> &o, uint64_t t, int kind, uint32_t addr,
         for (int i = 0; i < 7; i++) set(20 + i, addr >> (17 + i) & 1);
         for (int i = 0; i < 16; i++) set(27 + i, data >> i & 1);
         const int strobe = kind == CK_IOR ? 45 : kind == CK_IOW ? 46 : kind == CK_MEMR || kind == CK_REFRESH ? 47 : 48;
+        set(93, t / 50000 & 1);                              // 1 kHz on the probe
+        set(92, t % 20000000 < 5000);                        // trigger in: 50 us every 200 ms
+        set(94, kind == CK_IOW && addr == 0x80);             // trigger out with a POST code
         set(57, kind != CK_REFRESH);
         rec(o, 1, t - 5, w[0], w[1], w[2]);
         set(strobe, false); rec(o, 1, t, w[0], w[1], w[2]);
@@ -284,7 +287,7 @@ void CapEngine::loopSim()
     std::vector<uint8_t> b;
     while (!quit_) {
         b.clear();
-        sim.block(b, 2000000, s_.cycles, s_.lines);
+        if (s_.sim) s_.sim(b, 2000000); else sim.block(b, 2000000, s_.cycles, s_.lines);
         take(b.data(), b.size());
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

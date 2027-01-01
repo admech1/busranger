@@ -31,9 +31,9 @@ RailBox::RailBox(QWidget *parent) : QWidget(parent)
     auto *g = new QGridLayout(this);
     g->setHorizontalSpacing(6);
     g->setVerticalSpacing(4);
-    const char *heads[] = {"Rail", "PSU side", "PC side", "Current", "Alarms"};
+    const char *heads[] = {QT_TR_NOOP("Rail"), QT_TR_NOOP("PSU side"), QT_TR_NOOP("PC side"), QT_TR_NOOP("Current"), QT_TR_NOOP("Alarms")};
     for (int c = 0; c < 5; c++) {
-        auto *h = head_[c] = new QLabel(heads[c]);
+        auto *h = head_[c] = new QLabel(tr(heads[c]));
         h->setStyleSheet("color:#8A9099;font-weight:bold;");
         g->addWidget(h, 0, c == 4 ? 4 : c, 1, c == 4 ? LAMP_COUNT : 1, Qt::AlignCenter);
     }

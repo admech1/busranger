@@ -7,6 +7,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -117,6 +118,7 @@ public:
         uint16_t port = 5015;
         std::filesystem::path file, record;                  // source file; raw recording (empty = none)
         bool cycles = true, lines = false;                   // simulator source only
+        std::function<void(std::vector<uint8_t> &, uint32_t)> sim;   // simulator source: makes the records for this many ticks; empty = CapSim
     };
     explicit CapEngine(CapStore &s) : store(s) {}
     ~CapEngine() { stop(); }

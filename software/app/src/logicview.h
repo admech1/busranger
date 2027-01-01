@@ -14,6 +14,7 @@ public:
     void addEdge(int pin, qint64 t_ns, int level);
     void setLatest(qint64 t_ns);
     void clear();
+    void setMarker(qint64 t_ns) { mark_ = t_ns; update(); }  // where the trigger was, -1 = none
     void setFollow(bool f) { follow_ = f; update(); }
     void zoomToFit();
     void setSpanNs(double ns) { spanNs_ = ns; update(); }   // follow mode shows the last ns (0 = keep zoom)
@@ -46,7 +47,7 @@ private:
     double t0_ = 0, nsPerPx_ = 1000;                // view
     bool follow_ = true;
     double spanNs_ = 0;
-    qint64 curA_ = -1, curB_ = -1;
+    qint64 curA_ = -1, curB_ = -1, mark_ = -1;
     int dragX_ = -1;
     double dragT0_ = 0;
     bool dragged_ = false;

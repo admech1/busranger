@@ -9,6 +9,7 @@ class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QScrollArea;
 class QSplitter;
@@ -18,6 +19,7 @@ class QToolButton;
 class QVBoxLayout;
 
 // One feature with its title bar. The same frame moves between the tiles, the tabs and its own window.
+class QScreen;
 class Panel : public QFrame {
     Q_OBJECT
 public:
@@ -74,18 +76,26 @@ public:
     QStringList presets() const;
     void saveState();
     void reset();
+    void focusFilter();
 signals:
     void changed();
+    void asked(const QString &id);                    // opened by a click in the list
 private:
     void rebuild();
     void sizesOut();                                  // remember the sizes of the tiles for this set of panels
     QString key() const;
     void refreshList();
+    void screenNew(QScreen *s);
+    void redrawList();                                // ticks drawn again: after showing the window, on another screen or scaling
+    void showEvent(QShowEvent *e) override;
     void fillPresets();
     void swap(const QString &a, const QString &b);
-    struct Row { QCheckBox *box; QPushButton *name; };
+    void applyFilter(const QString &text);
+    struct Row { QWidget *row; QCheckBox *box; QPushButton *name; QString title; };
+    struct Group { QToolButton *head; QWidget *body; QString key; bool defaultFolded; QStringList ids; };
     QHash<QString, Panel *> panels_;
     QHash<QString, Row> rows_;
+    QVector<Group> groups_;
     QStringList order_, open_, own_;
     QString current_, max_;
     bool tabs_ = false, started_ = false, busy_ = false;
@@ -93,6 +103,7 @@ private:
     QWidget *side_, *group_ = nullptr;
     QVBoxLayout *list_, *groupList_ = nullptr;
     QComboBox *layouts_;
+    QLineEdit *filter_ = nullptr;
     QToolButton *tile_, *tab_;
     QTabBar *bar_;
     QWidget *area_;                                   // holds the tiles or the one tab

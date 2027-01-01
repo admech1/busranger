@@ -43,20 +43,20 @@ enum { kSlotFirst = 0, kSpkFirst = 44, kX16First = 46, kFpgaCount = 80, kRpFirst
 struct RailSpec { const char *name; int lo, hi; const char *note; };
 // Card out of a PC: only P5V_CARD and the card 3V3 have pass limits; the rest are shown for information.
 const RailSpec kRails[8] = {
-    {"slot +5V", 0, 0, "0 V out of a PC"},       {"slot +12V", 0, 0, "0 V out of a PC"},
-    {"slot -5V", 0, 0, "needs card 3V3; ~0 out of a PC"}, {"slot -12V", 0, 0, "needs card 3V3; ~0 out of a PC"},
+    {"slot +5V", 0, 0, QT_TRANSLATE_NOOP("BoardTest", "0 V out of a PC")},       {"slot +12V", 0, 0, QT_TRANSLATE_NOOP("BoardTest", "0 V out of a PC")},
+    {"slot -5V", 0, 0, QT_TRANSLATE_NOOP("BoardTest", "needs card 3V3; ~0 out of a PC")}, {"slot -12V", 0, 0, QT_TRANSLATE_NOOP("BoardTest", "needs card 3V3; ~0 out of a PC")},
     {"P5V_CARD", 4500, 5250, "4.5-5.25 V"},      {"card 3V3", 3200, 3400, "3.20-3.40 V"},
-    {"5VSB / Cat6 pin 4", 0, 0, "card feed from the sense board"}, {"USB VBUS (rear USB-B)", 0, 0, "~5 V when plugged"}};
+    {"5VSB / Cat6 pin 4", 0, 0, QT_TRANSLATE_NOOP("BoardTest", "card feed from the sense board")}, {"USB VBUS (rear USB-B)", 0, 0, QT_TRANSLATE_NOOP("BoardTest", "~5 V when plugged")}};
 
 const char *fpgaErr(int code)
 {
     switch (code) {
     case 0: return "OK";
-    case 1: return "no bitstream stored (or CRC bad)";
-    case 2: return "INIT_B never went high - FPGA not powered? check 1V2 (U_REG12)";
-    case 3: return "INIT_B went low - configuration CRC error";
-    case 4: return "DONE never went high";
-    case 5: return "card 3V3 missing - FPGA commands blocked";
+    case 1: return QT_TRANSLATE_NOOP("BoardTest", "no bitstream stored (or CRC bad)");
+    case 2: return QT_TRANSLATE_NOOP("BoardTest", "INIT_B never went high - FPGA not powered? check 1V2 (U_REG12)");
+    case 3: return QT_TRANSLATE_NOOP("BoardTest", "INIT_B went low - configuration CRC error");
+    case 4: return QT_TRANSLATE_NOOP("BoardTest", "DONE never went high");
+    case 5: return QT_TRANSLATE_NOOP("BoardTest", "card 3V3 missing - FPGA commands blocked");
     default: return "?";
     }
 }
@@ -211,7 +211,7 @@ QWidget *BoardTest::buildPower()
     for (int i = 0; i < 8; i++) {
         rails_->setItem(i, 0, item(kRails[i].name));
         rails_->setItem(i, 1, item("-"));
-        rails_->setItem(i, 2, item(kRails[i].note));
+        rails_->setItem(i, 2, item(tr(kRails[i].note)));
     }
     v->addWidget(rails_);
     auto *hint = new QLabel(tr(
@@ -527,7 +527,7 @@ void BoardTest::onResult(const aop_test_result_t &r)
         val = tr("%1 edges, period %2 s").arg(r.v[0]).arg(r.v[1] / 1e6, 0, 'f', 6);
         break;
     case AOP_T_FPGA_CONFIG:
-        val = tr("%1; %2 ms, %3 bytes").arg(fpgaErr(r.v[0])).arg(r.v[1]).arg(r.v[2]);
+        val = tr("%1; %2 ms, %3 bytes").arg(tr(fpgaErr(r.v[0]))).arg(r.v[1]).arg(r.v[2]);
         if (r.v[0] == 0) val += r.v[4] ? tr(" - MONITOR design running (POST, beeps, vitals, logic analyser)")
                                        : tr(" - test design (link tests / touch test)");
         if (r.v[0] == 5) val += tr(" (card 3V3 %1)").arg(mv(r.v[3]));
@@ -762,7 +762,7 @@ void BoardTest::exportHtml()
       << fw_.toHtmlEscaped() << ", exported " << QDateTime::currentDateTime().toString(Qt::ISODate)
       << "</p><table><tr><th>Time<th>Plan #<th>Test<th>Result<th>Values</tr>";
     for (int r = 0; r < results_->rowCount(); r++) {
-        const bool pass = results_->item(r, 3)->text() == "PASS";
+        const bool pass = results_->item(r, 3)->text() == tr("PASS");
         o << "<tr><td>" << results_->item(r, 0)->text() << "<td>" << results_->item(r, 1)->text().toHtmlEscaped() << "<td>"
           << results_->item(r, 2)->text().toHtmlEscaped() << "<td class=" << (pass ? "p" : "f") << ">"
           << results_->item(r, 3)->text() << "<td>" << results_->item(r, 4)->text().toHtmlEscaped() << "</tr>";

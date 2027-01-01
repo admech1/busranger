@@ -59,7 +59,7 @@ on the wire: COBS(raw frame) followed by 0x00
 | 0x0006 | REBOOT | host->node | 0 = normal, 1 = bootloader (RP BOOTSEL / G474 system DFU) |
 | 0x0010 | SYNC_MARK | SENSE->all | pulse_index u32, ts_us u64 |
 | 0x0011 | SYNC_EDGE | ISA->host | pulse_index u32, ts_us u64 |
-| 0x0020-0x0023 | FW_UPDATE begin/chunk/end/status | host->node | RP firmware, G474 firmware, FPGA bitstream slots A/B (target 1), video BIOS of the graphics design (target 2) |
+| 0x0020-0x0023 | FW_UPDATE begin/chunk/end/status | host->node | RP firmware, G474 firmware, FPGA bitstream slots A/B (target 1), video BIOS of the graphics design (target 2, reserved[0] = place 0-7) |
 | 0x0100 | POST_CODE | ISA->host | ts, port, value (port configurable list, default 0x80) |
 | 0x0101 | BUS_VITALS | ISA->host | 10 Hz: CLK/OSC Hz, cycle counts per type, refresh, DMA, IRQ/DRQ activity, RESET, IOCHRDY waits |
 | 0x0102 | RESET_EDGE | ISA->host | slot RESET asserted/released with ts |
@@ -93,6 +93,13 @@ on the wire: COBS(raw frame) followed by 0x00
 | 0x0130 | HDD_DONE | host->ISA | aop_hdd_data_t: the sector is stored, or not |
 | 0x0131 | MOUSE | host->ISA | aop_mouse_t: movement and buttons for the serial mouse; no answer |
 | 0x0132 | SLOT_SAVE | host->ISA | u8: 1 = switch the present SLOT_CFG on with every start of the card, 0 = no longer |
+| 0x0133 | VBIOS_CMD | host->ISA | fw-isa 0.1.30: aop_vbios_cmd_t, the up to 8 video BIOSes kept in the card: list, name, delete, choose; empty = only ask |
+| 0x0134 | VBIOS_LIST | ISA->host | aop_vbios_list_t, answer to VBIOS_CMD |
+| 0x0135 | MENU_KEY | host->ISA | u8: a key for the card BIOS's menu ('X' opens it, 1-4 arrows, 5 Enter, 6 Esc); no answer |
+| 0x0136 | MENU_CFG | host->ISA | fw-isa 0.1.31: aop_menu_cfg_t, start order, place of the card's disk, start-up screens; empty = only ask |
+| 0x0137 | MENU_STATUS | ISA->host | aop_menu_status_t, answer to MENU_CFG |
+| 0x0140 | NET_CFG | host->ISA | fw-isa 0.1.32: aop_net_cfg_t, the card's Ethernet address by DHCP or fixed (kept); empty = only ask |
+| 0x0141 | NET_STATUS | ISA->host | aop_net_status_t, answer to NET_CFG and by itself on changes: what is in use, who gave it, cable, Wi-Fi address |
 | 0x0129 | TRIG_CFG | host->ISA | fw-isa 0.1.27: aop_trig_cfg_t, trigger out sources (POST code, I/O matcher, trigger in), pulse length, test pulse, clock reports; empty = only ask |
 | 0x012A | TRIG_STATUS | ISA->host | aop_trig_status_t: levels of trigger in, probe and trigger out, measured clock |
 | 0x0106 | SLOT_RAILS | ISA->host | RP ADC: +5, +12, -5, -12, card 5 V, 3V3, 5VSB, rear USB VBUS (not the WeAct module USB) in mV |
@@ -128,9 +135,16 @@ on the wire: COBS(raw frame) followed by 0x00
 | 0x0501 | WIFI_AP | RADIO->host | aop_wifi_ap_t: one network (RSSI, channel, auth, BSSID, SSID) |
 | 0x0502 | WIFI_SCAN_DONE | RADIO->host | status (ok / failed / busy), count, ms |
 | 0x0503 | WIFI_STATUS | host<->RADIO | empty request; answer aop_wifi_status_t (off / scanning / keyboard link, channel, uptime) |
+| 0x0504 | WIFI_CFG | host->RADIO | fw-radio 0.3: aop_wifi_cfg_t, join (kept), on, off, forget, address; empty = only ask. The password goes in and never comes out |
+| 0x0505 | WIFI_NET | RADIO->host | aop_wifi_net_t, answer to WIFI_CFG; to the card also by itself on changes |
 | 0x0510 | KBD_REPORT | host->RADIO->KBD | aop_kbd_report_t: whole key state (HID usages), scan code set, mode adapter / test |
 | 0x0511 | KBD_STATUS | RADIO->host | aop_kbd_status_t: delivered or not, adapter MAC / RSSI, lock LEDs, the scan code bytes |
 | 0x0512 | KBD_HELLO | KBD->broadcast | adapter present (ESP-NOW only): firmware, lock LEDs, who is the keyboard, XT or AT |
+| 0x0513 | KBD_HERE | RADIO->KBD | u8 channel (ESP-NOW only): answer to KBD_HELLO, so that the adapter finds the channel of the joined Wi-Fi network |
+| 0x0520 | BT_CMD | host->RADIO | fw-radio 0.3: aop_bt_cmd_t, on, off, search, pair, forget a Bluetooth LE keyboard; empty = only ask |
+| 0x0521 | BT_STATUS | RADIO->host | aop_bt_status_t, answer to BT_CMD; to the card also by itself on changes. passkey not 0 = type it on the keyboard |
+| 0x0522 | BT_DEVICE | RADIO->host | aop_bt_device_t: one found device |
+| 0x0523 | BT_DONE | RADIO->host | aop_bt_done_t: end of the search |
 | 0x0600 | ROMEMU_CMD | host->BIOS | aop_romemu_cmd_t: status, settings, arm, disarm, dump, save, load |
 | 0x0601 | ROMEMU_STATUS | BIOS->host | aop_romemu_status_t: answer to every command, and to data or reads it cannot use |
 | 0x0602 | ROMEMU_DATA | host<->BIOS | offset u32 + up to 1008 image bytes; answered with ACK |
@@ -140,6 +154,13 @@ on the wire: COBS(raw frame) followed by 0x00
 | 0x0606 | FDRIVE_STATUS | BIOS->host | aop_fdrive_status_t: answer to every command and to data |
 | 0x0607 | FDRIVE_DATA | host<->BIOS | offset u32 + up to 1008 image bytes, in order from 0 |
 | 0x0608 | FDRIVE_READ | host->BIOS | offset, length; answered with FDRIVE_DATA, including what the PC has written |
+| 0x0138 | FLOPPY_CMD | host->BIOS | fw-rom 0.3: aop_floppy_cmd_t, a real floppy drive by hand (controller adaptor) or listening between PC and drive (tap); needs a command every 3 s |
+| 0x0139 | FLOPPY_LINES | BIOS->host | aop_floppy_lines_t: answer to every FLOPPY_CMD, and every 100 ms while on |
+| 0x013A | FLOPPY_REC | host->BIOS | fw-rom 0.4: aop_floppy_rec_t, trigger on a floppy line and record all of them before and after |
+| 0x013B | FLOPPY_REC_STATUS | BIOS->host | aop_floppy_rec_status_t: answer, and unasked at the trigger and at the end |
+| 0x013C | FLOPPY_REC_READ | host->BIOS | offset, length; answered with FLOPPY_REC_DATA |
+| 0x013D | FLOPPY_REC_DATA | BIOS->host | offset u32 + up to 1008 bytes; format in atxovp_proto.h, decoder protocol/src/aop_floppyrec.c |
+| 0x013E | FLOPPY_SYNC | ISA->host | fw-isa 0.1.33: aop_floppy_sync_t, trigger out was pulsed for the bus capture |
 
 BIOS link (rev 15): RP1 UART1 GP20/21 <-> RP2 UART0 GP29/28, 2 Mbaud 8N1, same framing. The card relays host frames with dst 0x05;
 broadcasts are not relayed. The emulator module's own USB port (PID 0x0005) takes the same frames.

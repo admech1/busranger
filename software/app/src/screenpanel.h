@@ -101,7 +101,7 @@ private:
     bool haveRegs_ = false, sim_ = false;
     int post_ = -1;
     QString postText_;
-    bool reset_ = false;
+    bool reset_ = false, simPic_ = false;
     QTimer paint_;
     ScreenView *view_;
     QComboBox *win_;

@@ -5,7 +5,6 @@
 #include <algorithm>
 #include "atxovp_proto.h"
 
-static QString t(const char *s) { return QCoreApplication::translate("BiosFile", s); }
 
 int BiosFile::optionLen() const
 {
@@ -58,21 +57,21 @@ QVector<std::pair<QString, QString>> BiosFile::facts() const
     QVector<std::pair<QString, QString>> f;
     if (empty()) return f;
     const auto hex = [](uint v, int n) { return QString("%1h").arg(v, n, 16, QChar('0')).toUpper().replace('H', 'h'); };
-    f.append({t("Size"), t("%1 bytes (%2 KB)").arg(data.size()).arg(data.size() / 1024.0)});
-    f.append({t("Type"), kind() == System ? t("system BIOS") : kind() == Option ? t("option ROM, says it has %1 KB").arg(optionLen() / 1024.0) : t("not recognised")});
-    f.append({t("Maker"), maker().isEmpty() ? t("not found") : maker()});
-    f.append({t("Date"), date().isEmpty() ? t("not found") : date()});
+    f.append({QCoreApplication::translate("BiosFile", "Size"), QCoreApplication::translate("BiosFile", "%1 bytes (%2 KB)").arg(data.size()).arg(data.size() / 1024.0)});
+    f.append({QCoreApplication::translate("BiosFile", "Type"), kind() == System ? QCoreApplication::translate("BiosFile", "system BIOS") : kind() == Option ? QCoreApplication::translate("BiosFile", "option ROM, says it has %1 KB").arg(optionLen() / 1024.0) : QCoreApplication::translate("BiosFile", "not recognised")});
+    f.append({QCoreApplication::translate("BiosFile", "Maker"), maker().isEmpty() ? QCoreApplication::translate("BiosFile", "not found") : maker()});
+    f.append({QCoreApplication::translate("BiosFile", "Date"), date().isEmpty() ? QCoreApplication::translate("BiosFile", "not found") : date()});
     if (kind() == Option)
-        f.append({t("ROM checksum"), optionLen() > data.size() ? t("BAD: the file is shorter than the ROM says") : optionSum() ? t("BAD: sum is %1, must be 00h").arg(hex(optionSum(), 2)) : t("good (00h)")});
-    f.append({t("8-bit sum"), hex(sum8(), 2)});
+        f.append({QCoreApplication::translate("BiosFile", "ROM checksum"), optionLen() > data.size() ? QCoreApplication::translate("BiosFile", "BAD: the file is shorter than the ROM says") : optionSum() ? QCoreApplication::translate("BiosFile", "BAD: sum is %1, must be 00h").arg(hex(optionSum(), 2)) : QCoreApplication::translate("BiosFile", "good (00h)")});
+    f.append({QCoreApplication::translate("BiosFile", "8-bit sum"), hex(sum8(), 2)});
     uint16_t w = 0;
     for (char c : data) w = uint16_t(w + uchar(c));
-    f.append({t("16-bit sum"), hex(w, 4)});
+    f.append({QCoreApplication::translate("BiosFile", "16-bit sum"), hex(w, 4)});
     f.append({"CRC32", QString("%1").arg(crc32(), 8, 16, QChar('0')).toUpper()});
     f.append({"MD5", md5()});
     f.append({"SHA-1", sha1()});
-    if (blank()) f.append({t("Careful"), t("every byte is %1: nothing was read").arg(hex(uchar(data[0]), 2))});
-    else if (halvesSame()) f.append({t("Careful"), t("both halves are the same: probably a smaller chip")});
+    if (blank()) f.append({QCoreApplication::translate("BiosFile", "Careful"), QCoreApplication::translate("BiosFile", "every byte is %1: nothing was read").arg(hex(uchar(data[0]), 2))});
+    else if (halvesSame()) f.append({QCoreApplication::translate("BiosFile", "Careful"), QCoreApplication::translate("BiosFile", "both halves are the same: probably a smaller chip")});
     return f;
 }
 

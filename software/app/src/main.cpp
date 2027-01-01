@@ -6,9 +6,11 @@
 #include <QTimer>
 #include <QSettings>
 #include <QTabWidget>
+#include <QtEndian>
 #include <QPushButton>
 #include <QCheckBox>
 #include <QDir>
+#include <QCryptographicHash>
 #include <QTemporaryDir>
 #include <QFileInfo>
 #include <QDoubleSpinBox>
@@ -18,18 +20,42 @@
 #include <QLineEdit>
 #include <QSplitter>
 #include <QTableWidget>
+#include <QAction>
+#include <QMessageBox>
+#include <QShortcut>
 #include <QTranslator>
+#include "adaptors.h"
+#include "aibridge.h"
 #include "mainwindow.h"
+#include "logicview.h"
+#include "isasignals.h"
+#include "diskactivity.h"
+#include "floppylines.h"
+#include "floppytest.h"
+#include "faultpanel.h"
+#include "folderdisk.h"
+#include "keylayout.h"
+#include "floppyrec.h"
+#include "analyzer.h"
 #include "workspace.h"
 #include "biostools.h"
 #include "slotcom.h"
+#include "onscreen.h"
+#include "cardmenu.h"
+#include "docspanel.h"
 #include "mousecapture.h"
 #include "cardpanels.h"
+#include "netpanel.h"
 #include <QMouseEvent>
 #include <QTcpSocket>
 #include <QProcessEnvironment>
 #include <QSettings>
 #include "diskpanels.h"
+#include "softlib.h"
+#include "sidpanel.h"
+#include "sidcompare.h"
+#include <QEventLoop>
+#include <QScrollArea>
 #include "postlib.h"
 #include "protdlg.h"
 #include "radiopanel.h"
@@ -159,9 +185,9 @@ static void applyTheme(QApplication &app)
         QPushButton#drive:checked { border:2px solid #3D8BFD; background:#24303F; }
         QPushButton#estopSmall { background:#C62828; border:1px solid #FF6659; color:white; font-weight:bold; padding:6px 14px; }
         QPushButton#estopSmall:hover { background:#D84343; }
-        QCheckBox::indicator { width:14px; height:14px; border:1px solid #5A616C; border-radius:3px; background:#14161A; }
-        QCheckBox::indicator:checked { background:#3D8BFD; border-color:#3D8BFD; image:url(:/tick.png); }
-        QCheckBox::indicator:disabled { border-color:#33383F; background:#1F2227; }
+        QCheckBox::indicator, QTreeView::indicator { width:14px; height:14px; border:1px solid #5A616C; border-radius:3px; background:#14161A; }
+        QCheckBox::indicator:checked, QTreeView::indicator:checked { background:#3D8BFD; border-color:#3D8BFD; image:url(:/tick.png); }
+        QCheckBox::indicator:disabled, QTreeView::indicator:disabled { border-color:#33383F; background:#1F2227; }
     )");
 }
 
@@ -173,10 +199,16 @@ int main(int argc, char **argv)
     for (const QString &k : QProcessEnvironment::systemEnvironment().keys()) test = test || k.startsWith("ATXOVP_TEST_");
     QApplication::setApplicationName(test ? "ATX OVP Diagnostic-test" : "ATX OVP Diagnostic");   // keep: settings + %APPDATA% folder (ROM images) use it
     if (test) QSettings().clear();
+    AdaptorBox::quiet = test || qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT");
     QApplication::setApplicationDisplayName("BUSRANGER");
     QApplication::setWindowIcon(QIcon(":/isadebug.png"));
     YeahNah wording(&app);
-    app.installTranslator(&wording);
+    QTranslator deQt, de;
+    const QString lang = qEnvironmentVariable("ATXOVP_LANG", QSettings().value("ui/language", "en").toString());
+    if (lang == "de" && deQt.load(":/i18n/qtbase_de.qm") && de.load(":/i18n/busranger_de.qm")) {
+        app.installTranslator(&deQt);
+        app.installTranslator(&de);
+    } else app.installTranslator(&wording);
     applyTheme(app);
     if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_CUSTOM"))   // R48 check: preselect custom plot inputs
         QSettings().setValue("graph/custom", qEnvironmentVariable("ATXOVP_SCREENSHOT_CUSTOM").split('|'));
@@ -262,6 +294,7 @@ int main(int argc, char **argv)
                 const bool t3 = lim.probe_c10 == 605;
                 tb->setRange(0, 200); tb->setValue(120); sl->click(); settle();
                 const bool t4 = (lim.state & AOP_TLS_REFUSED) && lim.board_c10 == 700;
+                sensors.clear();                             // not one from before the new limits
                 for (int i = 0; i < 20 && sensors.isEmpty(); i++) settle();
                 const QString txt = MainWindow::probeText(sensors, 60);
                 std::printf("%s\n", txt.toUtf8().constData());
@@ -310,19 +343,47 @@ int main(int argc, char **argv)
         const QStringList wh = qEnvironmentVariable("ATXOVP_SCREENSHOT_SIZE").split('x');
         if (wh.size() == 2) w.resize(wh[0].toInt(), wh[1].toInt());
     }
+    OnScreen onScreen;
     w.show();
     if (qEnvironmentVariableIsSet("ATXOVP_TEST_SCRIPT")) {   // headless test loop (R56), source = simulator by default
         const int runs = qEnvironmentVariableIntValue("ATXOVP_TEST_RUNS") ? qEnvironmentVariableIntValue("ATXOVP_TEST_RUNS") : 1;
         QTimer::singleShot(300, &w, [&w, runs] { w.runTestHeadless(qEnvironmentVariable("ATXOVP_TEST_SCRIPT"), runs); });
         return app.exec();
     }
+    // Test hook for tests/test_ai.py: the simulated card, the AI server on this port, and the questions answered in this order,
+    // such as ATXOVP_TEST_AI=8391:ynt (yes, no, ten minutes, f = tick the box for power on and yes; "-" = no answer). ATXOVP_TEST_AI_SHOT=x.png saves the window at the first question.
+    if (qEnvironmentVariableIsSet("ATXOVP_TEST_AI")) {
+        const QString p = qEnvironmentVariable("ATXOVP_TEST_AI");
+        QSettings().setValue("ai/port", p.section(':', 0, 0).toInt());
+        QSettings().setValue("ai/folder", qEnvironmentVariable("ATXOVP_TEST_AI_DIR", QDir::tempPath() + "/busranger-ai"));
+        QTimer::singleShot(200, &w, [&w, p] {
+            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("Connect")) b->click();
+            w.findChild<Workspace *>()->applyLayout({"ai", "screen", "post"});
+            w.findChild<QCheckBox *>("aiOn")->click();
+            auto *srv = w.findChild<AiServer *>();
+            QObject::connect(srv, &AiServer::questionChanged, &w, [&w, srv, left = p.section(':', 1)]() mutable {
+                if (!srv->asking()) return;
+                std::printf("QUESTION %s wants to %s\n", qPrintable(srv->askingClient()), srv->question().toUtf8().constData());
+                std::fflush(stdout);
+                const QChar a = left.isEmpty() ? QChar('-') : left[0];
+                left.remove(0, 1);
+                if (a == '-') return;
+                QTimer::singleShot(900, &w, [&w, a] {
+                    if (const QString pic = qEnvironmentVariable("ATXOVP_TEST_AI_SHOT"); !pic.isEmpty() && !QFileInfo::exists(pic)) w.grab().save(pic);
+                    if (a == 'f') w.findChild<QCheckBox *>("aiFree")->click();   // the box for power on, then yes
+                    w.findChild<QPushButton *>(a == 'y' || a == 'f' ? "aiYes" : a == 't' ? "aiTen" : "aiNo")->click();
+                });
+            });
+        });
+        return app.exec();
+    }
     // Test hook: the simulated PC's screen must arrive in the Screen window (prints it, exit code 1 if not)
     if (qEnvironmentVariableIsSet("ATXOVP_TEST_SCREEN")) {
         QTimer::singleShot(300, &w, [&w] {
-            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Connect") b->click();
+            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("Connect")) b->click();
         });
         QTimer::singleShot(800, &w, [&w] {
-            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Power ON") b->click();
+            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("Power ON")) b->click();
         });
         // Wait for the DOS prompt, then check the page; the window must have opened by itself
         auto *poll = new QTimer(&w);
@@ -381,12 +442,47 @@ int main(int argc, char **argv)
         static const auto check = [](const char *what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); std::fflush(stdout); bad += !ok; };
         auto *ws = w.findChild<Workspace *>();
         auto *fp = w.findChild<FloppyPanel *>();
+        {   // ---- adaptor pictures: once at first use, then only from the menu
+            check("adaptor pinouts agree with the floppy lines and are complete", AdaptorBox::check().isEmpty());
+            const auto box = [&w] { auto *d = w.findChild<AdaptorBox *>(); return d && d->isVisible() ? d : nullptr; };
+            const auto shut = [&w](bool yes) { auto *d = w.findChild<AdaptorBox *>(); if (!d) return; yes ? d->accept() : d->reject(); delete w.findChild<AdaptorBox *>(); };
+            const auto side = [ws](const QString &t) { for (auto *b : ws->findChildren<QPushButton *>("sideName")) if (b->text() == t) b->click(); };
+            int went = 0;
+            AdaptorBox::first(&w, AdaptorBox::Tap, [&went] { went++; });
+            check("tests: no adaptor picture by itself", went == 1 && !box());
+            AdaptorBox::quiet = false;
+            side(ws->panel("input")->title);
+            check("keyboard panel clicked: the keyboard module's picture", box() && box()->which() == AdaptorBox::Keyboard);
+            shut(true);
+            side(ws->panel("input")->title);
+            check("clicked again: no picture", !box());
+            AdaptorBox::first(&w, AdaptorBox::Dip28, [&went] { went++; });
+            check("BIOS chip: the picture comes before the reading", box() && went == 1);
+            shut(false);
+            check("not now: nothing is read", went == 1);
+            AdaptorBox::first(&w, AdaptorBox::Dip32, [&went] { went++; });
+            const bool long32 = box() && box()->which() == AdaptorBox::Dip32;
+            shut(true);
+            AdaptorBox::first(&w, AdaptorBox::Dip32, [&went] { went++; });
+            check("connected: it goes on, and the next time without a picture", long32 && went == 3 && !box());
+            for (auto *a : w.findChildren<QAction *>()) if (a->text() == AdaptorBox::name(AdaptorBox::Keyboard)) a->trigger();
+            check("the menu always shows it", box() && box()->which() == AdaptorBox::Keyboard);
+            shut(true);
+            AdaptorBox::forget();
+            check("each picture once more", !AdaptorBox::seen(AdaptorBox::Keyboard));
+            AdaptorBox::quiet = true;
+        }
         auto *hp = w.findChild<HddPanel *>();
         auto *srv = w.findChild<DiskServer *>();
         auto *hs = w.findChild<HddServer *>();
+        auto *act = w.findChild<DiskActivity *>();
         auto *com = w.findChild<SlotCom *>();
         auto *re = w.findChild<RomEmu *>();
         auto *mc = w.findChild<MouseCapture *>();
+        auto *mn = w.findChild<CardMenu *>();
+        auto *net = w.findChild<NetSetup *>();
+        auto *rp = w.findChild<RadioPanel *>();
+        const auto sm = [&w] { return w.findChild<Simulator *>(); };
         auto *su = w.findChild<StartUp *>();
         auto *sock = new QTcpSocket(&w);
         auto *dbg = w.findChild<FloppyDebug *>();
@@ -419,6 +515,7 @@ int main(int argc, char **argv)
             ws->setOwnWindow("floppy", true);
             ws->setOwnWindow("hdd", true);
             check("floppy and hard disk in their own windows", ws->panel("floppy")->isWindow() && ws->panel("floppy")->isVisible() && ws->panel("hdd")->isWindow() && ws->panel("hdd")->isVisible() && inMain(ws->panel("screen")));
+            check("own windows are drawn", ws->panel("floppy")->updatesEnabled() && ws->panel("hdd")->updatesEnabled());
             ws->setTabs(false);
             check("they stay open when the main window changes", ws->panel("floppy")->isVisible() && ws->panel("hdd")->isVisible());
             ws->panel("floppy")->close();
@@ -429,6 +526,31 @@ int main(int argc, char **argv)
             check("back in the main window", inMain(ws->panel("hdd")) && inMain(ws->panel("floppy")));
             emit ws->panel("screen")->maxWanted();
             check("one panel large", inMain(ws->panel("screen")) && !ws->panel("hdd")->isVisible());
+            {   // the language, and the question about the keyboard that comes with German
+                const auto pick = [&w](const char *lang, const char *first) {
+                    QStringList seen;
+                    QTimer t;
+                    QObject::connect(&t, &QTimer::timeout, &w, [&] {
+                        auto *q = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                        if (!q) return;
+                        seen << q->text();
+                        for (auto *b : q->buttons()) if (b->text().startsWith(first) || b->text() == "Later" || b->text().startsWith("Sp")) { b->click(); return; }
+                        q->reject();
+                    });
+                    t.start(20);
+                    for (auto *a : w.findChildren<QAction *>()) if (a->text() == lang) a->trigger();
+                    return seen;
+                };
+                const QStringList no = pick("Deutsch", "Nein");
+                const bool kept = kl::mine() == kl::US;
+                pick("English", "Yes");
+                const QStringList yes = pick("Deutsch", "Ja");
+                check("German asks about QWERTZ and changes the keyboard only after yes", no.size() == 2 && no[0].contains("QWERTZ") && kept && yes.size() == 2 && kl::mine() == kl::German && kl::testPc() == kl::US && QSettings().value("ui/language") == "de");
+                pick("English", "Yes");
+                check("back to English and QWERTY", kl::mine() == kl::US && QSettings().value("ui/language") == "en");
+                QTranslator t;
+                check("German texts are built in", t.load(":/i18n/busranger_de.qm") && t.translate("MainWindow", "PC on") == "PC ein");
+            }
             emit ws->panel("screen")->maxWanted();
             emit ws->panel("screen")->dropped("hdd");
             check("two panels change places", ws->openPanels() == QStringList({"hdd", "screen", "floppy"}) && inMain(ws->panel("hdd")));
@@ -441,6 +563,18 @@ int main(int argc, char **argv)
             put("in/README.TXT", 3000); put("in/SUB/DEEP.DAT", 70000); put("A long name.txt", 10); put("big.bin", 2000000); put("huge.bin", 3000000); put("bios32.bin", 32768);
             const QStringList from{dir.path() + "/in/README.TXT", dir.path() + "/in/SUB"};
             QString err;
+            {
+                const QRect main(0, 0, 1920, 1040), left(-2560, -200, 2560, 1400);
+                const auto fits = [](const QRect &f, const QVector<QRect> &r) { const QRect t = fitOnScreen(f, r); for (const QRect &x : r) if (x.contains(t)) return t; return QRect(); };
+                check("window half off the left edge, title above the top: all of it on the screen", fits({-900, -40, 1600, 980}, {main}) == QRect(0, 0, 1600, 980));
+                check("window on a second monitor stays there; it is gone: main monitor", fits({-2000, 0, 1600, 980}, {main, left}) == QRect(-2000, 0, 1600, 980) && fits({-2000, 0, 1600, 980}, {main}) == QRect(160, 30, 1600, 980));
+                check("window bigger than the screen gets smaller", fits({100, 100, 3000, 2000}, {main}) == main);
+                const QRect was = w.geometry();
+                w.move(-700, -60);
+                OnScreen::place(&w);
+                check("the real window is moved back", w.screen()->availableGeometry().contains(w.frameGeometry()));
+                w.setGeometry(was);
+            }
             check("folder to floppy image, smallest size", makeImage(dir.path() + "/a.img", false, 0, "TEST", from, false, &err) && QFileInfo(dir.path() + "/a.img").size() == 360 * 1024);
             check("too much for a floppy: refused, nothing left behind", !makeImage(dir.path() + "/no.img", false, 0, "", {dir.path() + "/huge.bin"}, false, &err) && !err.isEmpty() && !QFile::exists(dir.path() + "/no.img") && !QFile::exists(dir.path() + "/no.img.part"));
             check("folder to hard disk image", makeImage(dir.path() + "/h.img", true, 0, "", from, false, &err) && QFileInfo(dir.path() + "/h.img").size() > 20000000);
@@ -462,12 +596,12 @@ int main(int argc, char **argv)
             fp->insert(1, dir.path() + "/big.bin");
             check("not a floppy image: refused", srv->file(1).isEmpty());
             fp->select(0);
-            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Connect") b->click();
+            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("Connect")) b->click();
             ws->applyPreset("Use the PC");
             // ---- BIOS tools: the simulated chip while the PC is off, then a changed copy next to it
             auto *bt = w.findChild<BiosTools *>();
             auto *vb = w.findChild<VideoBios *>();
-            const auto powerOn = [&w] { for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Power ON") b->click(); };
+            const auto powerOn = [&w] { for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("Power ON")) b->click(); };
             QObject::connect(bt, &BiosTools::read, &w, [=](int side, bool ok) {
                 if (side == 1) { check("chip not read while the PC is on", !ok && bt->file(1).data.size() == 65536); return; }
                 check("BIOS chip read through the ROM cable", ok && bt->file(0).data.size() == 65536 && bt->file(0).kind() == BiosFile::System && bt->file(0).date() == "12/29/26");
@@ -495,14 +629,14 @@ int main(int argc, char **argv)
             check("video BIOS list: the good ones are in, the bad one is not", vb->names().contains("uitest_0.bin") && vb->names().contains("uitest_2.bin") && !vb->names().contains("uitest_3.bin"));
             vb->select("uitest_1.bin");
             QObject::connect(vb, &VideoBios::done, &w, [=](bool ok) {
-                loads++;
+                if (loads++) return;
                 check("video BIOS loaded into the card", ok);
                 for (int i = 0; i < 3; i++) if (!had.contains(QString("uitest_%1.bin").arg(i))) QFile::remove(VideoBios::folder() + QString("/uitest_%1.bin").arg(i));
                 bt->readChip(1, 64);
             });
             // ---- the simulated PC uses the drive
             auto *poll = new QTimer(&w);
-            QObject::connect(poll, &QTimer::timeout, &w, [=, &w, n = 0, step = 0, img = QByteArray()]() mutable {
+            QObject::connect(poll, &QTimer::timeout, &w, [=, &w, n = 0, step = 0, menuBefore = 0, img = QByteArray()]() mutable {
                 if (++n > 300) { check(qPrintable(QString("the simulated PC used the drives in time (step %1)").arg(step)), false); QApplication::exit(1); return; }
                 if (step == 0 && srv->state() == DiskServer::Off) { srv->setRunning(true); step = 1; }
                 else if (step == 1 && srv->running() && !loads && !vb->busy()) vb->start();
@@ -520,6 +654,7 @@ int main(int argc, char **argv)
                     f.payload.replace(int(sizeof d), 512, QByteArray(512, 'V'));
                     srv->onFrame(f);
                     check("not when it is write protected", get("a.img").mid(700 * 512, 512) == QByteArray(512, 'W'));
+                    check("activity numbers: floppy read, one sector written, one refused", act->bytes(DiskActivity::A, false) > 60 * 512 && act->bytes(DiskActivity::A, true) == 512 && act->errors(DiskActivity::A) == 1);
                     srv->setRunning(false);
                     step = 2;
                 } else if (step == 2 && srv->state() == DiskServer::Off) {
@@ -529,6 +664,7 @@ int main(int argc, char **argv)
                     step = 3;
                 } else if (step == 3 && hs->inUse() && hs->status().reads > 230 && hs->status().writes == 1) {
                     check("the simulated PC reads and writes the hard disk, no errors, the image is as it was", hs->status().errors == 0 && get("h.img") == img);
+                    check("activity numbers: hard disk", act->bytes(DiskActivity::Hdd, false) > 230 * 512 && act->bytes(DiskActivity::Hdd, true) == 512 && !act->errors(DiskActivity::Hdd));
                     check("files not changed while the PC uses the disk", !hp->box()->addFiles({dir.path() + "/A long name.txt"}) && get("h.img") == img);
                     QString e;
                     check("not swapped, not write protected, not taken away meanwhile", !hs->open(dir.path() + "/a.img", &e) && !e.isEmpty() && !hs->setReadOnly(true) && (hs->setRunning(false), hs->inUse()));
@@ -577,7 +713,7 @@ int main(int argc, char **argv)
                     check(qPrintable(QString("mouse: movement and right button reach the card (%1, %2, %3)").arg(sim->mouseX).arg(sim->mouseY).arg(sim->mouseB)), sim->mouseX == 40 && sim->mouseY == 25 && sim->mouseB == 2);
                     check("start-up settings kept in the card", sim->saved == 1);
                     check("floppy, hard disk and mouse settings do not disturb each other", hs->inUse() && !com->running() && mc->driver());
-                    for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "PC off") b->click();
+                    for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("PC off")) b->click();
                     step = 4;
                 } else if (step == 4 && hs->state() == HddServer::Armed) {
                     check("PC off: files can be changed again, the disk stays ready", hp->box()->addFiles({dir.path() + "/A long name.txt"}) && hs->state() == HddServer::Armed);
@@ -604,6 +740,105 @@ int main(int argc, char **argv)
                     QSettings().setValue("hdd/last", fh);
                     w.autoStart();
                     check("the last disks go back in at the next start", last.isEmpty() && !fa.isEmpty() && !fh.isEmpty() && ds->file(0) == fa && hs->file() == fh);
+                    // the card's BIOS menu and the video BIOSes in the card (place 1 is filled from step 1)
+                    vb->addFiles({dir.path() + "/uitest_0.bin", dir.path() + "/uitest_2.bin"});
+                    vb->select("uitest_0.bin");
+                    check("the card's video BIOSes are listed", vb->inCard() && QString(vb->inCard()->slot[0].name) == "uitest 1" && !vb->inCard()->slot[1].name[0]);
+                    vb->startAt(-1);
+                    step = 12;
+                } else if (step == 12 && !vb->busy()) {
+                    check("second video BIOS goes into a free place and is chosen", QString(vb->inCard()->slot[1].name) == "uitest 0" && vb->inCard()->chosen == 1);
+                    vb->rename(1, QString::fromUtf8("Grün & a much too long name"));
+                    step = 13;
+                } else if (step == 13 && !vb->busy()) {
+                    check("renamed: plain letters, at most 24", QString::fromLatin1(vb->inCard()->slot[1].name, 24) == "Gr?n & a much too long n");
+                    vb->startAt(-1);                  // the same file again: only chosen, not stored twice
+                    step = 14;
+                } else if (step == 14 && !vb->busy()) {
+                    check("the same file is not stored twice", !vb->inCard()->slot[2].name[0]);
+                    vb->removeFromCard(1);
+                    step = 15;
+                } else if (step == 15 && !vb->busy()) {
+                    check("the chosen one can't be deleted", vb->inCard()->slot[1].name[0]);
+                    for (int i : {0, 2}) QFile::remove(VideoBios::folder() + QString("/uitest_%1.bin").arg(i));
+                    menuBefore = mn->ready() ? mn->value(CardMenu::Serial) : -1;
+                    check(qPrintable(QString("menu lines as the card has them (%1 %2 %3 %4 %5)").arg(mn->ready()).arg(mn->value(CardMenu::Video)).arg(menuBefore).arg(mn->value(CardMenu::Floppy)).arg(mn->value(CardMenu::Hdd))), mn->ready() && mn->value(CardMenu::Video) == 1 && menuBefore == 1 && mn->value(CardMenu::Floppy) == 0 && mn->value(CardMenu::Hdd) == 3);
+                    mn->setOn(true);
+                    mn->choose(CardMenu::Video, 0);
+                    mn->choose(CardMenu::Boot, 1);
+                    mn->choose(CardMenu::Hdd, 2);
+                    mn->choose(CardMenu::Serial, 3);
+                    mn->choose(CardMenu::Floppy, 0);
+                    mn->choose(CardMenu::Screens, 2);
+                    mn->save();
+                    step = 16;
+                } else if (step == 16 && !mn->busy()) {
+                    check(qPrintable("saved: " + mn->message()), mn->message().startsWith("Saved") && w.findChild<Simulator *>()->saved == 1);
+                    n = 0;
+                    step = 17;
+                } else if (step == 17 && n > 30) {     // asked again meanwhile: these are the card's values, not the boxes'
+                    check("the card has the new lines", !mn->edited() && mn->value(CardMenu::Video) == 0 && mn->value(CardMenu::Boot) == 1 && mn->value(CardMenu::Hdd) == 2 && mn->value(CardMenu::Serial) == 3 && mn->value(CardMenu::Floppy) == 0 && mn->value(CardMenu::Screens) == 2);
+                    com->setOn(false);           // another panel's change must not switch the menu off
+                    mn->key('X'); mn->key(2); mn->key(5);
+                    n = 0;
+                    step = 18;
+                } else if (step == 18 && n > 30) {
+                    check("menu keys reach the card", w.findChild<Simulator *>()->menuKeys == QByteArray("X\x02\x05"));
+                    check("the menu stays on when another panel changes something", mn->value(CardMenu::Serial) == 0 && mn->isOn());
+                    // documentation: imported, refused
+                    {
+                        auto *dp = w.findChild<DocsPanel *>();
+                        put("notes.txt", 100); put("board.exe", 100); put("fake.pdf", 100);
+                        const int k = int(DocsPanel::kinds().indexOf("Schematics"));
+                        QDir(DocsPanel::folder(k)).removeRecursively();
+                        const QStringList no = dp->import(k, {dir.path() + "/notes.txt", dir.path() + "/board.exe", dir.path() + "/fake.pdf"});
+                        check("documentation: text file in, other types and a false PDF refused", dp->count(k) == 1 && no.size() == 2 && !dp->count(k + 1));
+                        QDir(DocsPanel::folder(k)).removeRecursively();
+                    }
+                    // the simulated PC starts with the card's own BIOS
+                    w.findChild<Simulator *>()->newCard(true);
+                    for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("PC on")) b->click();
+                    n = 0;
+                    step = 19;
+                } else if (step == 19 && sm()->cardBios().stage() == CardBiosSim::First) {
+                    check("simulated PC: card BIOS screen first", !sm()->cardPicture().isNull());
+                    w.findChild<ScreenPanel *>()->takeKeyboard();
+                    rp->remoteTap(0, 0x1B);           // X, as typed into the picture
+                    step = 20;
+                } else if (step == 20 && sm()->cardBios().stage() == CardBiosSim::Menu) {
+                    for (uint8_t u : {0x4F, 0x51, 0x51, 0x51, 0x51, 0x4F, 0x52, 0x52, 0x52, 0x52, 0x52, 0x52}) rp->remoteTap(0, u);   // plain video BIOS, floppy on, six up: Save and restart
+                    n = 0;
+                    step = 21;
+                } else if (step == 21 && n > 5 && n < 40 && sm()->cardBios().set().floppy == 1) {
+                    check("X menu: lines changed with the keyboard", sm()->cardBios().set().video == 1);
+                    rp->remoteTap(0, 0x28);
+                    n = 40;
+                    step = 22;
+                } else if (step == 22 && n > 80) {
+                    check("saved there, seen here", mn->value(CardMenu::Video) == 1 && mn->value(CardMenu::Floppy) == 1 && sm()->cardBios().stage() != CardBiosSim::Menu);
+                    check("network: short line, address by DHCP", net->line() == "Ethernet 192.168.1.77 (DHCP)" && net->good());
+                    net->useFixed("192.168.1.50", "255.255.255.0", "192.168.2.1");
+                    n = 0;
+                    step = 23;
+                } else if (step == 23 && n > 5) {
+                    check("impossible gateway refused", net->message().contains("gateway") && net->line().contains("(DHCP)"));
+                    net->useFixed("192.168.1.50", "255.255.255.0", "192.168.1.1");
+                    n = 0;
+                    step = 24;
+                } else if (step == 24 && n > 5) {
+                    check("fixed address", net->line() == "Ethernet 192.168.1.50 (fixed)");
+                    net->useAutomatic();
+                    net->join("simulated-2", "wrong password");
+                    n = 0;
+                    step = 25;
+                } else if (step == 25 && n > 30) {
+                    check("Wi-Fi: a wrong password is told, no second address", net->line() == "Ethernet 192.168.1.77 (DHCP)" && [net] { for (auto *l : net->findChildren<QLabel *>()) if (l->text().contains("password was not accepted")) return true; return false; }());
+                    net->join("simulated-2", "right password");
+                    n = 0;
+                    step = 26;
+                } else if (step == 26 && n > 30) {
+                    check("Wi-Fi joined: both addresses", net->line() == "Ethernet 192.168.1.77 (DHCP)   Wi-Fi 192.168.1.88 (DHCP)" && w.findChild<QPushButton *>("netLine")->text() == net->line());
+                    check("the password is in no text of the window", [net] { for (auto *l : net->findChildren<QLineEdit *>()) if (l->text().contains("password")) return false; return true; }());
                     std::printf("panel and disk test: %s\n", bad ? "FAIL" : "ok");
                     std::fflush(stdout);
                     QApplication::exit(bad ? 1 : 0);
@@ -633,16 +868,702 @@ int main(int argc, char **argv)
         });
         return app.exec();
     }
+    // Test hook: the floppy cable by hand and the trigger pins in the logic analyser, with the simulated card
+    // test software: the library, adding, the disks made from it
+    if (qEnvironmentVariableIsSet("ATXOVP_TEST_LIBRARY")) {
+        int bad = 0;
+        const auto check = [&bad](const char *what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); std::fflush(stdout); bad += !ok; };
+        QTemporaryDir dir;
+        const auto put = [&](const QString &n, const QByteArray &d) { QFile f(dir.path() + "/" + n); return f.open(QIODevice::WriteOnly) && f.write(d) == d.size(); };
+        const auto read = [](const QString &f) { QFile q(f); return q.open(QIODevice::ReadOnly) ? q.readAll() : QByteArray("?"); };
+        const auto on = [](const QString &image, const char *name) {
+            FatImage im; std::string e; std::vector<FatEntry> l; std::vector<uint8_t> d;
+            if (im.open(std::filesystem::path(image.toStdU16String()), false, e) && im.list(FatImage::Root, l, e)) for (const auto &x : l) if (x.name == name) im.read(x, d, e);
+            return QByteArray(reinterpret_cast<const char *>(d.data()), qsizetype(d.size()));
+        };
+        QDir(SoftLib::folder()).removeRecursively();
+        auto *lib = w.findChild<SoftLib *>();
+        auto *fp = w.findChild<FloppyPanel *>();
+        auto *hp = w.findChild<HddPanel *>();
+        fp->box()->quiet = hp->box()->quiet = true;
+        QString err;
+        const auto id = [&](const QString &name) { for (const auto &i : lib->items()) if (i.name == name) return i.id; return QString("-"); };
+        const qsizetype own = lib->items().size();
+        check("seven entries come with the app", own == 7);
+        check("nothing ticked: refused", !lib->give(&err) && !err.isEmpty());
+        lib->tick({"BRDISK.COM", "TESTBUS.COM"});
+        check("two programs onto a floppy", lib->give(&err));
+        const QString f1 = fp->box()->file();
+        check("smallest size, in drive A", QFileInfo(f1).size() == 360 * 1024 && f1.startsWith(SoftLib::disks()));
+        check("the programs are on it, unchanged", on(f1, "BRDISK.COM") == read(":/library/BRDISK.COM") && on(f1, "TESTBUS.COM").size() > 100 && on(f1, "TESTDISK.TXT").contains("BRDISK"));
+        check("the floppy panel is open", w.findChild<Workspace *>()->isOpen("floppy"));
+        const QByteArray was = read(f1);
+        check("again: a new file, the first stays", lib->give(&err) && fp->box()->file() != f1 && read(f1) == was);
+        put("CDROM.SYS", QByteArray(9000, 's')); put("tool.zip", "PK"); put("game.img", QByteArray(720 * 1024, 'i')); put("disk.ima", QByteArray(5000, 'x'));
+        QDir(dir.path()).mkpath("DIAG/SUB"); put("DIAG/RUN.EXE", QByteArray(400000, 'r')); put("DIAG/SUB/A.DAT", "a");
+        check("driver, folder and image added", lib->add({dir.path() + "/CDROM.SYS", dir.path() + "/DIAG", dir.path() + "/game.img"}, &err) && lib->items().size() == own + 3);
+        check("ZIP: refused with a reason", !lib->add({dir.path() + "/tool.zip"}, &err) && err.contains("tool.zip") && !err.isEmpty() && lib->items().size() == own + 3);
+        check("a folder that holds the library: refused", !lib->add({QFileInfo(SoftLib::folder()).path()}, &err) && lib->items().size() == own + 3);
+        check("a missing file: refused", !lib->add({dir.path() + "/none.com"}, &err));
+        SoftLib::Kind kd = SoftLib::Program, ki = SoftLib::Program;
+        for (const auto &i : lib->items()) { if (i.name == "CDROM") kd = i.kind; if (i.name == "game") ki = i.kind; }
+        check("kinds recognised", kd == SoftLib::Driver && ki == SoftLib::Disk);
+        lib->describe(id("CDROM"), "CD driver", "for the test drive");
+        { SoftLib again(fp, hp); bool f = false; for (const auto &i : again.items()) f |= i.name == "CD driver" && i.note == "for the test drive" && i.size == 9000; check("kept for the next start", f && again.items().size() == own + 3); }
+        lib->tick({id("CD driver"), id("DIAG")});
+        check("folder and driver: next size up", lib->give(&err) && QFileInfo(fp->box()->file()).size() == 720 * 1024 && fp->box()->names().contains("DIAG") && on(fp->box()->file(), "CDROM.SYS").size() == 9000 && on(fp->box()->file(), "TESTDISK.TXT").contains("DEVICE=CDROM.SYS"));
+        lib->setTarget(true, false);
+        check("the same onto a hard disk", lib->give(&err) && hp->box()->names().contains("DIAG") && on(hp->box()->file(), "CDROM.SYS").size() == 9000);
+        check("no DOS in the library: can't be asked to start the PC", !lib->hasDos());
+        lib->tick({id("game"), "BRDISK.COM"});
+        check("image together with others: refused", !lib->give(&err));
+        lib->tick({id("game")});
+        check("a disk image: drive A gets a copy", lib->give(&err) && fp->box()->file().endsWith("game.img") && !fp->box()->file().startsWith(dir.path()) && read(fp->box()->file()) == read(dir.path() + "/game.img"));
+        const QString k = qEnvironmentVariable("ATXOVP_TEST_LIBRARY");   // a folder with FreeDOS's two files, or 1 = stand-ins
+        QString dos = k;
+        if (!QFile::exists(k + "/KERNEL.SYS")) { dos = dir.path(); put("KERNEL.SYS", QByteArray(46000, 'k')); put("COMMAND.COM", QByteArray(66000, 'c')); }
+        check("FreeDOS: one entry from two files", lib->add({dos + "/KERNEL.SYS", dos + "/COMMAND.COM"}, &err) && lib->hasDos() && lib->items().size() == own + 4);
+        lib->tick({"BRDISK.COM"});
+        for (int hard = 0; hard < 2; hard++) {
+            lib->setTarget(hard, true);
+            const bool ok = lib->give(&err);
+            const QString f = hard ? hp->box()->file() : fp->box()->file();
+            const QByteArray d = read(f);
+            check(hard ? "hard disk that starts the PC" : "floppy that starts the PC", ok && d.contains("No KERNEL.SYS") && on(f, "AUTOEXEC.BAT").contains("ECHO OFF") && on(f, "COMMAND.COM") == read(dos + "/COMMAND.COM"));
+            if (QFile::exists(k + "/KERNEL.SYS")) { const QString to = QString("/tmp/lib_%1.img").arg(hard ? "hard" : "floppy"); QFile::remove(to); QFile::copy(f, to); }
+        }
+        put("BIG.EXE", QByteArray(3000000, 'b'));
+        lib->add({dir.path() + "/BIG.EXE"}, &err);
+        lib->setTarget(false, false);
+        lib->tick({id("BIG")});
+        const QStringList before = QDir(SoftLib::disks()).entryList(QDir::Files);
+        check("too much for a floppy: refused, nothing left behind", !lib->give(&err) && !err.isEmpty() && QDir(SoftLib::disks()).entryList(QDir::Files) == before);
+        QDir(dir.path()).mkpath("two"); put("two/BRDISK.COM", "other");
+        lib->add({dir.path() + "/two/BRDISK.COM"}, &err);
+        lib->tick({"BRDISK.COM", id("BRDISK")});
+        check("two with the same name: refused", !lib->give(&err) && !err.isEmpty());
+        check("what comes with the app can't be removed", !lib->remove("BRDISK.COM"));
+        const QString gone = id("BIG");
+        check("removed, with its copy; the user's file stays", lib->remove(gone) && !QFile::exists(SoftLib::folder() + "/" + gone) && QFile::exists(dir.path() + "/BIG.EXE"));
+        QDir(SoftLib::folder()).removeRecursively();
+        std::printf("%d failed\n", bad);
+        return bad ? 1 : 0;
+    }
+    // Test hook: a folder as a hard disk, read by the simulated PC
+    if (qEnvironmentVariableIsSet("ATXOVP_TEST_FOLDER")) {
+        QTemporaryDir dir;
+        const QString root = dir.path() + "/share";
+        QDir().mkpath(root + "/GAMES/old");
+        const auto put = [&](const QString &n, const QByteArray &d) { QFile f(root + "/" + n); return f.open(QIODevice::WriteOnly) && f.write(d) == d.size(); };
+        const auto get = [&](const QString &n) { QFile f(root + "/" + n); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("?"); };
+        put("README.TXT", "first"); put("GAMES/A long name.dat", QByteArray(300000, 'g')); put("GAMES/old/EMPTY", {}); put("desktop.ini", "x");
+        auto *hs = w.findChild<HddServer *>();
+        auto *hp = w.findChild<HddPanel *>();
+        auto *fd = hp->folder();
+        hp->box()->quiet = true;
+        const auto act = [&w](const QString &t) { for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == t) { b->click(); return; } };
+        // a file as the test PC finds it on its disk
+        const auto onDisk = [&hs](const char *name) {
+            FatImage im; std::string e; std::vector<FatEntry> l; std::vector<uint8_t> d;
+            if (im.open(std::filesystem::path(hs->file().toStdU16String()), false, e) && im.list(FatImage::Root, l, e)) for (const auto &x : l) if (x.name == name) im.read(x, d, e);
+            return QByteArray(reinterpret_cast<const char *>(d.data()), qsizetype(d.size()));
+        };
+        int step = 0, n = 0, bad = 0;
+        QString first, used;
+        QByteArray was;
+        const auto check = [&bad](const char *what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); std::fflush(stdout); bad += !ok; };
+        QString err;
+        check("the folder with the app's own copies: refused", !fd->use(QFileInfo(FolderDisk::place()).path(), &err) && !err.isEmpty());
+        check("no such folder: refused", !fd->use(dir.path() + "/none", &err));
+        check("folder taken", hp->useFolder(root));
+        const auto got = [&](const QString &n) { QFile f(fd->saves() + "/" + n); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("?"); };
+        bool late = false;
+        // the PC writes files: made in a second image, and the sectors that differ sent as the card sends them
+        const auto pcWrites = [&](const QList<QPair<QString, QByteArray>> &files, const char *folder) {
+            const QString t = dir.path() + "/pc.img", one = dir.path() + "/one";
+            QFile::remove(t); QFile::copy(hs->file(), t);
+            { FatImage im; std::string e; uint32_t made; im.open(std::filesystem::path(t.toStdU16String()), true, e);
+              for (const auto &x : files) { QFile f(one); if (f.open(QIODevice::WriteOnly)) f.write(x.second); f.close(); im.add(FatImage::Root, std::filesystem::path(one.toStdU16String()), x.first.toStdString(), false, e); }
+              if (folder) im.makeFolder(FatImage::Root, folder, false, made, e); }
+            QFile a(hs->file()), b(t);
+            if (!a.open(QIODevice::ReadOnly) || !b.open(QIODevice::ReadOnly)) return;
+            for (uint32_t l = 0; !b.atEnd(); l++) {
+                const QByteArray s = b.read(512);
+                if (s == a.read(512)) continue;
+                aop_hdd_data_t d{};
+                d.lba = l;
+                Frame f{};
+                f.hdr.src = AOP_NODE_ISA; f.hdr.type = AOP_HDD_WRITE;
+                f.payload = QByteArray(reinterpret_cast<const char *>(&d), sizeof d) + s;
+                hs->onFrame(f);
+            }
+        };
+        QTimer tm;
+        QObject::connect(&tm, &QTimer::timeout, &w, [&] {
+            if (++n > 400) { check(qPrintable(QString("in time (step %1)").arg(step)), false); QApplication::exit(1); return; }
+            const auto next = [&] { step++; n = 0; };
+            switch (step) {
+            case 0: if (fd->shown()) {
+                        check("copy made: names, a folder, no desktop.ini", hp->box()->names().size() == 2 && onDisk("README.TXT") == "first" && fd->files() == 3 && fd->leftOut().isEmpty());
+                        check("the PC may write; there is no folder for its files yet", !hs->readOnly() && !QFileInfo::exists(fd->saves()));
+                        act(MainWindow::tr("Connect"));
+                        next();
+                    } break;
+            case 1: if (hs->state() == HddServer::Off) { hs->setRunning(true); act(MainWindow::tr("Power ON")); next(); } break;
+            case 2: if (hs->inUse() && hs->status().reads > 100) {
+                        check("the simulated PC reads it, no errors", hs->status().errors == 0);
+                        first = hs->file();
+                        pcWrites({{"README.TXT", "changed by the PC"}, {"DUMP.BIN", QByteArray(9000, 'D')}}, "LOGS");
+                        next();
+                    } break;
+            case 3: if (!fd->saving() && fd->saved() == 2) {
+                        check("the PC's files are in the second folder", got("README.TXT") == "changed by the PC" && got("DUMP.BIN") == QByteArray(9000, 'D') && QFileInfo(fd->saves() + "/LOGS").isDir() && QDir(fd->saves()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size() == 3);
+                        check("the folder itself is as it was", get("README.TXT") == "first" && !QFileInfo::exists(root + "/DUMP.BIN"));
+                        check("saving is no change of the folder", !fd->waiting() && !fd->working());
+                        QFile f(fd->saves() + "/README.TXT");
+                        if (f.open(QIODevice::WriteOnly)) f.write("mine, by hand");
+                        f.close();
+                        pcWrites({{"README.TXT", "the PC once more"}}, nullptr);
+                        next();
+                    } break;
+            case 4: if (!fd->saving() && fd->saved() == 3) {
+                        check("a saved file the user changed is not written over", got("README.TXT") == "mine, by hand" && got("README (2).TXT") == "the PC once more");
+                        QFile::remove(fd->saves() + "/README.TXT"); QFile::remove(fd->saves() + "/README (2).TXT");
+                        put("GAMES/old/EMPTY", "e");
+                        next();
+                    } break;
+            case 5: if (fd->waiting()) {
+                        pcWrites({{"LATE.TXT", "just before the restart"}}, nullptr);
+                        late = true;
+                        put("README.TXT", "second one"); put("NEW.TXT", "n");
+                        next();
+                    } break;
+            case 6: if (fd->waiting() && !fd->saving() && n > 60) { check("written just before the restart: saved", late && got("LATE.TXT") == "just before the restart"); check("folder changed: the PC keeps the old copy while it runs", hs->file() == first && onDisk("README.TXT") == "the PC once more"); next(); } break;
+            case 7: if (n == 20) check("still the old copy", hs->file() == first && fd->waiting());
+                    if (n == 21) emit hp->restartWanted();
+                    if (n > 21 && !fd->waiting()) { check("after the PC's restart: the new copy", hs->file() != first && onDisk("README.TXT") == "second one"); check("with everything the PC saved before", onDisk("LATE.TXT") == "just before the restart" && onDisk("DUMP.BIN").size() == 9000); next(); } break;
+            case 8: if (hs->inUse() && n > 60) {
+                        // the card says that the PC had already started with the older copy
+                        const QString now = hs->file();
+                        aop_hdd_status_t s = hs->status();
+                        const QByteArray p = QFileInfo(first).absoluteFilePath().toUtf8();
+                        s.disk.sectors = uint32_t(QFileInfo(first).size() / 512);
+                        s.disk.id = aop_crc32(reinterpret_cast<const uint8_t *>(p.constData()), size_t(p.size()), 0) ^ s.disk.sectors;
+                        s.in_use = 1;
+                        Frame f{};
+                        f.hdr.src = AOP_NODE_ISA; f.hdr.type = AOP_HDD_STATUS;
+                        f.payload = QByteArray(reinterpret_cast<const char *>(&s), sizeof s);
+                        hs->onFrame(f);
+                        check("a PC that still uses the older copy keeps getting it", hs->file() == first && first != now);
+                        next();
+                    } break;
+            case 9: if (!hs->inUse() || hs->file() == first) break;     // the real status is back
+                    used = hs->file();
+                    hs->setLink(nullptr);                            // the cable is pulled out while the PC runs, and the folder changes twice
+                    put("ONE.TXT", "1"); next(); break;
+            case 10: if (hs->file() != used) {
+                        QFile q(used); q.open(QIODevice::ReadOnly);
+                        was = QCryptographicHash::hash(q.readAll(), QCryptographicHash::Sha1);
+                        put("TWO.TXT", "2"); next();
+                    } break;
+            case 11: if (n > 150) {
+                        QFile q(used); q.open(QIODevice::ReadOnly);
+                        check("card unplugged: the copy the PC was reading is not touched", QCryptographicHash::hash(q.readAll(), QCryptographicHash::Sha1) == was && hs->file() != used);
+                        act(MainWindow::tr("Disconnect")); act(MainWindow::tr("Connect")); next();
+                    } break;
+            case 12: if (n == 20) act(MainWindow::tr("Power OFF"));
+                    if (n > 20 && onDisk("TWO.TXT") == "2") { check("card back, PC off: the newest copy", hs->file() == used); next(); } break;
+            case 13: if (n == 1) act(MainWindow::tr("Power OFF"));
+                    if (!hs->inUse() && n > 20 && !fd->waiting()) {
+                        check("PC off: the newer copy again", onDisk("NEW.TXT") == "n");
+                        const QString keep = fd->saves();
+                        pcWrites({{"QUIT.TXT", "q"}}, nullptr);
+                        { FolderDisk two(hs); }                      // as after a crash: another one finds the mark and saves
+                        check("app killed before it saved: done at the next start", QFileInfo(keep + "/QUIT.TXT").size() == 1 && fd->saving());
+                        fd->stop();
+                        check("written just before the app closes: saved", QFileInfo(keep + "/QUIT.TXT").size() == 1 && !fd->saving());
+                        QSettings().setValue("hdd/folder", root);
+                        fd->resume();
+                        check("next start of the app: the same folder", fd->folder() == root && fd->shown());
+                        QDir(root).removeRecursively(); next();
+                    } break;
+            case 14: if (!fd->error().isEmpty()) {
+                        check("folder gone: told, the last copy stays", onDisk("NEW.TXT") == "n");
+                        QDir().mkpath(dir.path() + "/big");
+                        QFile b(dir.path() + "/big/BIG.BIN");
+                        check("a folder that is too large", b.open(QIODevice::WriteOnly) && b.resize(600ll << 20) && hp->useFolder(dir.path() + "/big"));
+                        next();
+                    } break;
+            case 15: if (!fd->error().isEmpty()) {
+                        check(qPrintable("told, and the folder before is not shown in its place: " + fd->error()), hs->file().isEmpty() && !fd->shown());
+                        QFile b(dir.path() + "/big/BIG.BIN");
+                        if (b.open(QIODevice::WriteOnly)) b.write("small now");
+                        next();
+                    } break;
+            case 16: if (fd->shown()) {
+                        check("smaller again: taken by itself", onDisk("BIG.BIN") == "small now" && fd->error().isEmpty());
+                        used = hs->file();
+                        Frame f{};                                   // the PC wipes the partition table
+                        f.hdr.src = AOP_NODE_ISA; f.hdr.type = AOP_HDD_WRITE;
+                        f.payload = QByteArray(int(sizeof(aop_hdd_data_t)) + 512, char(0));
+                        hs->onFrame(f);
+                        next();
+                    } break;
+            case 17: if (hs->file() != used && fd->shown()) {
+                        check("disk wiped by the PC: kept aside, and a new copy", onDisk("BIG.BIN") == "small now" && QFileInfo::exists(FolderDisk::place() + "/unreadable.img") && QFile(dir.path() + "/big/BIG.BIN").size() == 9);
+                        QString e;
+                        hs->open({}, &e); next();
+                    } break;
+            case 18: if (n > 5) { check("closed: the folder is no longer used", fd->folder().isEmpty() && QSettings().value("hdd/folder").toString().isEmpty());
+                        std::printf("folder disk test: %s\n", bad ? "FAIL" : "ok"); std::fflush(stdout); QApplication::exit(bad ? 1 : 0); } break;
+            }
+        });
+        tm.start(100);
+        return app.exec();
+    }
+    // Test hook: the SID tester with every simulated chip, and above all: when 12 V may be switched on
+    if (qEnvironmentVariableIsSet("ATXOVP_TEST_SID")) {
+        int bad = 0;
+        QStringList failed;
+        const auto check = [&](const QString &what, bool ok) { if (!ok) failed << what; std::printf("%s %s\n", ok ? "ok  " : "FAIL", qPrintable(what)); std::fflush(stdout); bad += !ok; };
+        const auto states = [](const SidTest &t) { QString s; for (const auto &l : t.lines()) s += "GBLS"[l.state]; return s; };
+        for (int chip = 0; chip < SidSim::COUNT; chip++) for (int say = 0; say < 3; say++) for (int yes = 0; yes < 2; yes++) {
+            SidSim b(chip);
+            bool asked = false;
+            QString s, text;
+            {
+                SidTest t(&b, SidTest::Say(say));
+                SidTest::Next n;
+                int guard = 0;
+                while ((n = t.step()) != SidTest::Done && ++guard < 50) if (n == SidTest::Ask12) { asked = true; t.answer12(yes); }
+                s = states(t);
+                for (const auto &l : t.lines()) text += l.what + ": " + l.text + "\n";
+                text += t.verdict();
+            }
+            const bool old = chip == SidSim::Good6581 || chip == SidSim::Silent2 || chip == SidSim::NoEnvelope3 || chip == SidSim::NoJumper, may = old && say == SidTest::Is6581;
+            const QString who = QString("%1, user says %2, %3").arg(SidSim::name(chip)).arg(say).arg(yes ? "yes" : "no");
+            check(who + ": 12 V only when all three agree", asked == may && b.highest() == ((chip >= SidSim::ChipTurned && chip != SidSim::Empty) || chip == SidSim::Shorted || chip == SidSim::Unplugged ? 0 : (may && yes && chip != SidSim::NoJumper) || chip == SidSim::Wrong12 ? 12 : 9));
+            check(who + ": off at the end, or the user is told", (b.volts() == 0 && b.millivolts() < 100) != (chip == SidSim::BenchOn || chip == SidSim::StaysOn) && text.contains("PULL THE USB PLUG") == (b.millivolts() >= 1000));
+            check(who + ": lines never used without supply", !b.drivenOff());
+            const bool full = may && yes;
+            QString want;
+            switch (chip) {
+            case SidSim::Good6581: want = QString(say == 2 ? "GGL" : "GGG") + (full ? "GGGGGGGG" : "GGS"); break;
+            case SidSim::Good8580: want = QString(say == 1 ? "GGL" : "GGG") + "GGGGGGG"; break;
+            case SidSim::StaysOn: want = QString(say == 1 ? "GGL" : "GGG") + "GGGGGGGB"; break;
+            case SidSim::Silent2: want = QString(say == 2 ? "GGL" : "GGG") + (full ? "GGGGBGGG" : "GGS"); break;
+            case SidSim::NoFilter: want = QString(say == 1 ? "GGL" : "GGG") + "GGGGGBG"; break;
+            case SidSim::NoEnvelope3: want = QString(say == 2 ? "GGL" : "GGG") + (full ? "GGBGGGGG" : "GBS"); break;
+            case SidSim::NoJumper: want = QString(say == 2 ? "GGL" : "GGG") + (full ? "LGGS" : "GGS"); break;
+            case SidSim::StuckD3: case SidSim::Dead: case SidSim::Empty: want = "GB"; break;
+            default: want = "B";
+            }
+            if (chip < SidSim::CardTurned) want = chip == SidSim::Shorted || chip == SidSim::ChipTurned || chip == SidSim::BenchOn ? "GB" : "GG" + want;
+            check(who + ": nothing driven unless the card is the right way round", !b.drivenBlind());
+            if (chip >= SidSim::CardTurned) check(who + ": refuses and says why", text.contains("Nothing was switched on") && text.contains(chip == SidSim::CardTurned ? "WRONG WAY ROUND" : chip == SidSim::CardOut ? "not plugged into" : "not clear") && text.endsWith("Not started."));
+            if (chip == SidSim::ChipTurned || chip == SidSim::ChipMissed) check(who + ": check pin 1", text.contains("Check pin 1"));
+            if (chip == SidSim::ChipTurned || chip == SidSim::Shorted) check(who + ": never switched on", b.highest() == 0 && text.contains("Nothing was switched on") && text.endsWith("Not started."));
+            check(who + ": never says that the chip is the right way round", !text.contains("Chip: It is the right") && text.contains("No sign of a backwards chip") == s.startsWith("GG"));
+            check(who + ": verdict", s == want);
+            if (s != want) std::printf("%s, not %s\n", qPrintable(s), qPrintable(want));
+            if (say == 1 && yes) std::printf("%s\n", qPrintable(text));
+            if (chip == SidSim::Wrong12) check(who + ": danger is told", text.contains("DANGER, switched off") && text.endsWith("the supply is not right."));
+            if (chip == SidSim::High9 || chip == SidSim::ChipMissed) check(who + ": says it was switched off", text.contains("Switched off"));
+            if (chip == SidSim::StaysOn) check(who + ": the board is blamed, not the chip", text.contains("The board has a fault"));
+            if (chip == SidSim::StuckD3) check(who + ": names the line", text.contains("D3 always low (pin 18)"));
+        }
+        int right = 0;
+        for (int v = 0; v < 16; v++) right += SidTest::seat({SidLines{!!(v & 1), !!(v & 2), !!(v & 4), !!(v & 8)}}) == SidTest::Right;
+        check("only one of the 16 line states is the right way round", right == 1 && SidTest::seat({}) != SidTest::Right);
+        check("one different read: not clear", SidTest::seat({SidLines{false, false, false, true}, SidLines{false, true, false, true}}) == SidTest::Unclear);
+        auto *p = w.findChild<SidPanel *>();
+        w.findChild<Workspace *>()->applyLayout({"sid"});
+        const auto press = [&w](const char *text) { for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == text) { b->click(); return; } };
+        const auto wait = [](int ms) { QEventLoop l; QTimer::singleShot(ms, &l, &QEventLoop::quit); l.exec(); };
+        const auto done = [&] { for (int i = 0; i < 600 && p->running(); i++) wait(100); return !p->running(); };
+        p->setReady(true);
+        p->start();
+        check("without the simulated card: does not start", !p->running());
+        press("Connect");
+        wait(1500);
+        p->choose(SidTest::Is6581, SidSim::Good6581);
+        p->start();
+        check("not before the box is ticked", !p->running());
+        for (auto *c : p->findChildren<QCheckBox *>()) {
+            if (c->text().contains("record")) continue;
+            p->setReady(true); c->setChecked(false); p->start();
+            check("both boxes are needed: " + c->text(), !p->running());
+        }
+        p->setReady(false);
+        for (auto *b : p->findChildren<QComboBox *>()) {
+            const int was = b->currentIndex();
+            for (const int d : {-120, 120}) { QWheelEvent e(QPointF(5, 5), b->mapToGlobal(QPointF(5, 5)), {}, {0, d}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false); QApplication::sendEvent(b, &e); if (b->currentIndex() != was) break; }
+            check("the wheel does not change: " + b->currentText(), b->currentIndex() == was);
+        }
+        int asked = 0;
+        p->allow12 = [&asked] { asked++; return true; };
+        p->setReady(true); p->start();
+        check("runs in the panel, asks once, good", p->running() && done() && asked == 1 && p->report().contains("The chip is good") && p->highest() == 12);
+        p->start();
+        check("next chip: has to be ticked again", !p->running());
+        p->choose(SidTest::Is6581, SidSim::Good8580); p->setReady(true); p->start();
+        check("8580 sold as a 6581: no question, no 12 V", done() && asked == 1 && p->highest() == 9 && p->report().contains("may be false"));
+        p->allow12 = [p] { p->stop(); return true; };
+        p->choose(SidTest::Is6581, SidSim::Good6581); p->setReady(true); p->start();
+        check("switched off during the question: no 12 V", done() && p->highest() == 9 && p->report().contains("Stopped before"));
+        for (const bool esc : {true, false}) {                    // the real question: Esc is E-STOP, "no" goes on at 9 V
+            p->allow12 = nullptr;
+            int seen = 0, stops = 0;
+            QTimer t;
+            QObject::connect(&t, &QTimer::timeout, &w, [&] {
+                auto *b = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if (!b || seen++) return;
+                if (esc) QMetaObject::invokeMethod(b->findChild<QShortcut *>(), "activated"); else b->button(QMessageBox::No)->click();
+            });
+            const auto c = QObject::connect(p, &SidPanel::estopWanted, &w, [&stops] { stops++; });
+            t.start(300);
+            p->choose(SidTest::Is6581, SidSim::Good6581); p->setReady(true); p->start();
+            check(esc ? "Esc in the 12 V question: E-STOP, chip off" : "No in the 12 V question: goes on at 9 V", done() && seen && stops == int(esc) && p->highest() == 9 && p->report().contains("Stopped before") == esc);
+            QObject::disconnect(c);
+        }
+        p->choose(SidTest::Is8580, SidSim::Good8580); p->setReady(true); p->start(); wait(400);
+        check("E-STOP switches the chip off", p->running());
+        press("E-STOP (Esc)");
+        check("E-STOP: off, and it says so", !p->running() && p->report().contains("Stopped before"));
+        p->setReady(true);
+        check("next chip: the old result is gone", !p->report().contains("Stopped before") && !p->report().contains("Supply"));
+        p->start(); wait(200);
+        w.findChild<Workspace *>()->show("power");
+        w.findChild<Workspace *>()->setOwnWindow("sid", true);
+        wait(100);
+        check("another panel or its own window: test goes on", p->running() && p->isVisible());
+        w.findChild<Workspace *>()->setOwnWindow("sid", false);
+        w.findChild<Workspace *>()->close("sid");
+        wait(50);
+        check("page closed: test ends", !p->running());
+        w.findChild<Workspace *>()->show("sid");
+        p->setReady(true); p->start(); wait(200); press("Disconnect");
+        check("disconnected: test ends", !p->running());
+        for (int width : {300, 420, 560, 700, 760, 820, 900, 1200}) {   // the warnings complete at every width the page can have
+            QScrollArea a;
+            SidPanel q;
+            a.setWidgetResizable(true);
+            a.setWidget(&q);
+            a.resize(width, 600);
+            a.show();
+            for (int i = 0; i < 40 && (i < 1 || q.width() > a.viewport()->width()); i++) wait(50);
+            check(QString("%1 wide: nothing cut off (%2)").arg(width).arg(q.width()), q.width() <= a.viewport()->width() || width < 560);
+            a.takeWidget();
+        }
+        check("the test run is the list of SID chip compare", SidRun::hash() == 0x07da5628 && SidRun::run().samples == 1466767);
+        {
+            SidSim b(SidSim::Good8580);
+            SidTest t(&b, SidTest::Is8580, true);
+            for (int i = 0; i < 200 && t.step() != SidTest::Done; i++) if (i == 40) check("recording: the chip has power, 9 V", t.recording() && b.volts() == 9);
+            check("recording: whole run, chip off after it", t.takeSound().size() == size_t(SidRun::run().samples) && !b.volts() && !b.drivenOff() && t.takeSound().empty());
+        }
+        auto *box = w.findChild<SidBox *>();
+        auto *cat = box->catalog();
+        const auto ready = [&] { for (int i = 0; i < 600 && cat->busy(); i++) wait(100); wait(100); return !cat->busy(); };
+        box->showTab(1);
+        check("demo chips are ready", ready() && cat->chips().size() == 6 && cat->chips()[5]->ready);
+        box->compare("demo1", "demo6");
+        check("dead voice is named: " + box->summary().simplified(), box->summary().contains("Voice 3 is dead on B"));
+        box->compare("demo4", "demo5");
+        check("near twins: " + box->summary().simplified(), box->summary().contains("Hard to tell apart"));
+        box->compare("demo1", "demo4");
+        check("6581 and 8580: " + box->summary().simplified(), box->summary().contains("Obviously different") && box->summary().contains("Filtered sounds are brighter on B"));
+        QString file;
+        box->ask = [&file](SidChip &c) { file = c.type + " " + c.caps; c.name = "My \"first\" chip"; c.caps = "22n"; return true; };
+        press("Connect");
+        wait(1500);
+        box->showTab(0);
+        p->allow12 = [] { return true; };
+        p->choose(SidTest::Is6581, SidSim::Good6581); p->setSwitch(""); p->setReady(true); p->start();
+        check("not before the switch position is chosen", !p->running());
+        for (auto t : {SidTest::Unknown, SidTest::Is8580}) {
+            p->choose(t, SidSim::Good8580); p->setSwitch("470p"); p->setReady(true); p->start();
+            check("switch all OFF without a 6581: refused", !p->running());
+        }
+        {
+            int q = 0;
+            p->allow12 = [&q] { q++; return true; };
+            p->choose(SidTest::Is6581, SidSim::Good6581); p->setSwitch("22n"); p->setReady(true); p->start();
+            check("6581 with the switch all ON: 9 V, no question", done() && !q && p->highest() == 9 && p->report().contains("set all four levers OFF and test again"));
+        }
+        p->choose(SidTest::Is6581, SidSim::Good6581); p->setReady(true); p->setRecord(true); p->start();
+        check("recorded through the page", done() && p->report().contains("test run is recorded") && p->highest() == 12);
+        wait(300);
+        check("asks for the name, with type and capacitors: " + file, file == "6581 470p" && ready() && cat->chips().size() == 7 && cat->chips()[0]->name == "My \"first\" chip" && cat->chips()[0]->ready);
+        const QString id = cat->chips()[0]->id;
+        {
+            SidChip c = *cat->find(id);
+            c.caps = "470p";
+            check("a 6581 with 470 pF is as in a C64", SidCatalog::sameFilter(*cat->find("demo1"), c));
+        }
+        box->compare("demo1", id);
+        check("other capacitors: filter left out: " + box->summary().simplified(), !box->summary().contains("Filtered sounds") && !box->summary().contains("Resonance") && !SidCatalog::sameFilter(*cat->find("demo1"), *cat->find(id)));
+        {
+            SidCatalog again;                                // as after the next start
+            again.load();
+            for (int i = 0; i < 600 && again.busy(); i++) wait(100);
+            const auto c = again.find(id);
+            check("kept on the disk", c && c->ready && c->pcm == cat->find(id)->pcm && c->name == "My \"first\" chip" && c->caps == "22n");
+        }
+        for (const char *b : {"Hear A", "Hear B", "Hear B", "Stop"}) { press(b); wait(150); }   // sound itself can't be checked here
+        check("listening does not get in the way", !box->summary().isEmpty());
+        QTemporaryDir dir;
+        QString err;
+        const auto put = [&dir](const QString &n, const QByteArray &d) { QFile f(dir.filePath(n)); f.open(QIODevice::WriteOnly); f.write(d); return f.fileName(); };
+        {   // a recording with silence before it, stereo, 48 kHz, 24 bits, as a sound card makes it
+            const auto &src = cat->find("demo2")->pcm;
+            std::vector<float> x(30000, 0.f);
+            for (qint16 v : src) x.push_back(v / 32767.f);
+            x = SidRun::resample(x, 44100.0 * 44100 / 48000);
+            QByteArray d;
+            for (float v : x) for (int c = 0; c < 2; c++) { const int q = int(v * 8000000); d += char(q); d += char(q >> 8); d += char(q >> 16); }
+            QByteArray h(44, 0);
+            const auto u32 = [&h](int at, quint32 v) { qToLittleEndian(v, h.data() + at); };
+            memcpy(h.data(), "RIFF", 4); u32(4, quint32(36 + d.size())); memcpy(h.data() + 8, "WAVEfmt ", 8); u32(16, 16); u32(20, 1 | 2 << 16); u32(24, 48000); u32(28, 48000 * 6); u32(32, 6 | 24 << 16); memcpy(h.data() + 36, "data", 4); u32(40, quint32(d.size()));
+            box->ask = [](SidChip &c) { c.caps = "c64"; return true; };
+            check("import of a WAV recording " + err, box->importFile(put("Sound card.wav", h + d), &err) && ready());
+            box->compare("demo2", cat->chips()[1]->id);
+            check("it is the same chip: " + cat->chips()[1]->name + " " + box->summary().simplified(), box->summary().contains("Hard to tell apart") && cat->chips()[1]->name == "Sound card");
+            check("cut short: refused", !box->importFile(put("short.wav", h + d.left(d.size() / 2)), &err) && err.contains("stops"));
+            check("silence: refused", !box->importFile(put("silent.wav", h + QByteArray(d.size(), 0)), &err) && err.contains("beeps"));
+            check("not a WAV: refused", !box->importFile(put("x.wav", "hello"), &err) && !err.isEmpty());
+            const auto &q = cat->find("demo3")->pcm;
+            const QByteArray raw = QByteArray(reinterpret_cast<const char *>(q.data()), qsizetype(q.size() * 2)).toBase64();
+            err.clear();
+            check("backup of SID chip compare", box->importFile(put("b.json", "{\"app\":\"sid-chip-compare\",\"version\":1,\"chips\":[{\"id\":\"c1\",\"name\":\"Old one\",\"model\":\"6581\",\"pcm\":\"" + raw + "\"}]}"), &err) && ready() && cat->chips()[2]->name == "Old one" && cat->chips()[2]->pcm == q);
+            check("other JSON: refused", !box->importFile(put("c.json", "{\"app\":\"x\"}"), &err) && err.contains("not a backup"));
+        }
+        check("demo chips can't be deleted, own ones can", !cat->remove("demo1", &err) && cat->remove(id, &err) && !QFile::exists(SidCatalog::folder() + "/" + id + ".wav") && !cat->find(id));
+        cat->showDemos(false);
+        check("demo chips hidden", cat->chips().size() == 2);
+        for (int tab : {1, 2}) for (int width : {420, 560, 820, 1200}) {
+            QScrollArea a;
+            SidBox q;
+            q.showTab(tab);
+            a.setWidgetResizable(true);
+            a.setWidget(&q);
+            a.resize(width, 600);
+            a.show();
+            for (int i = 0; i < 20 && q.width() > a.viewport()->width(); i++) wait(50);
+            check(QString("tab %1, %2 wide: nothing cut off (%3)").arg(tab).arg(width).arg(q.width()), q.width() <= a.viewport()->width() || width < 560);
+            a.takeWidget();
+        }
+        std::printf("SID tester test: %s\n", bad ? qPrintable("FAIL: " + failed.join(" | ")) : "ok");
+        return bad ? 1 : 0;
+    }
+    // Test hook: the bus fault test in its panel, with every fault of the simulated card
+    if (qEnvironmentVariableIsSet("ATXOVP_TEST_BUSLINES")) {
+        auto *t = w.findChild<FaultPanel *>();
+        w.findChild<Workspace *>()->applyLayout({"faults"});
+        static const char *const says[] = {"No fault found", "Held low: SD3 (contact A6)", "Held low: SA9 (contact A22)", "Always high: SD6 (contact A3)", "Joined together: SD1 (contact A8), SD2 (contact A7)", "Joined together: SA4 (contact A27), SA5 (contact A26)", "Held low: IOCHRDY (contact A10)",
+                                           "never leaves reset", "No bus clock", "No 14.318 MHz clock", "starts and then stops", "restarts by itself", "Memory gave back wrong data", "never change: always FFh", "Nothing happens on the bus"};
+        const int part = qEnvironmentVariableIntValue("ATXOVP_TEST_BUSLINES"), parts = qEnvironmentVariable("ATXOVP_TEST_PARTS", "1").toInt(), count = int(std::size(says));
+        int at = part % parts, n = 0, bad = 0, step = 0;
+        const auto check = [&bad](const QString &what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", qPrintable(what)); std::fflush(stdout); bad += !ok; };
+        const auto press = [&w](const char *text) { for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == text) { b->click(); return; } };
+        check("a text for every simulated fault", FaultPanel::simFaults().size() == count);
+        QTimer tm;
+        QObject::connect(&tm, &QTimer::timeout, &w, [&] {
+            if (++n > 400) { check(QString("in time (step %1, case %2)").arg(step).arg(at), false); QApplication::exit(1); return; }
+            switch (step) {
+            case 0: if (n == 5) { t->start(); check("without a card: says so", !t->running() && t->report().contains("Connect the card")); press("Connect"); }
+                    if (n == 10) press("Power ON");
+                    if (n > 60) { step = 1; n = 0; } break;
+            case 1: t->setSimFault(at); t->start(); check(FaultPanel::simFaults()[at].first + ": started", t->running()); step = 2; n = 0; break;
+            case 2: if (t->running()) break;
+                    check(FaultPanel::simFaults()[at].first, t->judged() && t->report().contains(says[at]) && (at || t->findings().empty()));
+                    std::printf("%s\n\n", qPrintable(t->report()));
+                    at += parts; n = 0; step = at < count ? 1 : 3; break;
+            case 3: t->setSimFault(0); t->start(); step = 4; n = 0; break;
+            case 4: if (n == 40) { w.findChild<CapturePanel *>()->start(); check("another recording ends the test, no verdict", !t->running() && !t->judged()); w.findChild<CapturePanel *>()->stop(); t->start(); }
+                    if (n == 80) { press("Disconnect"); check("cable pulled: ends, no verdict", !t->running() && !t->judged());
+                                   std::printf("bus fault test: %s\n", bad ? "FAIL" : "ok"); std::fflush(stdout); QApplication::exit(bad ? 1 : 0); } break;
+            }
+        });
+        tm.start(50);
+        return app.exec();
+    }
+    // Test hook: the automatic test of a real floppy drive, with good and faulty simulated drives
+    if (qEnvironmentVariableIsSet("ATXOVP_TEST_DRIVE")) {
+        using T = FloppyTest;
+        struct Case { int fault, type, disk; T::Result r[T::ROWS]; T::Health h; const char *says; int drive = 0; };
+        static const Case cases[] = {
+            {Simulator::FloppyFine, 0, T::Writable, {T::Pass, T::Pass, T::Pass, T::Pass, T::Pass}, T::Good, "no step lost"},
+            {Simulator::FloppyFine, 0, T::NotKnown, {T::Pass, T::Pass, T::Pass, T::Pass, T::Unknown}, T::Good, "alignment"},
+            {Simulator::FloppyFine, 0, T::Protected, {T::Pass, T::Pass, T::Pass, T::Pass, T::Fail}, T::Faulty, "write on protected"},
+            {Simulator::FloppyFine, 3, T::Writable, {T::Pass, T::Fail, T::Pass, T::Pass, T::Pass}, T::Faulty, "300 instead of 360"},
+            {Simulator::FloppyNone, 0, T::Writable, {T::Unknown, T::Unknown, T::Unknown, T::Unknown, T::Unknown}, T::Incomplete, "No drive answers"},
+            {Simulator::FloppySlow, 0, T::Writable, {T::Pass, T::Fail, T::Pass, T::Pass, T::Pass}, T::Faulty, "Too slow"},
+            {Simulator::FloppyNearSlow, 0, T::Writable, {T::Pass, T::Worn, T::Pass, T::Pass, T::Pass}, T::WornOut, "close to its limits"},
+            {Simulator::FloppyShaky, 0, T::Writable, {T::Pass, T::Fail, T::Pass, T::Pass, T::Pass}, T::Faulty, "not steady"},
+            {Simulator::FloppyEmpty, 0, T::NotKnown, {T::Unknown, T::Unknown, T::Pass, T::Pass, T::Unknown}, T::Incomplete, "no disk in it"},
+            {Simulator::FloppyEmpty, 0, T::Writable, {T::Unknown, T::Unknown, T::Pass, T::Pass, T::Unknown}, T::Incomplete, "no disk in it"},
+            {Simulator::FloppyNoIndex, 0, T::NotKnown, {T::Unknown, T::Unknown, T::Pass, T::Pass, T::Unknown}, T::Incomplete, "put a disk in"},
+            {Simulator::FloppyNoIndex, 0, T::Writable, {T::Fail, T::Unknown, T::Pass, T::Pass, T::Pass}, T::Faulty, "index sensor"},
+            {Simulator::FloppyNoTrack0, 0, T::Writable, {T::Pass, T::Pass, T::Fail, T::Unknown, T::Pass}, T::Faulty, "track 0 sensor"},
+            {Simulator::FloppyJammed, 0, T::Writable, {T::Pass, T::Pass, T::Fail, T::Unknown, T::Pass}, T::Faulty, "head carriage"},
+            {Simulator::FloppyLosesIn, 0, T::Writable, {T::Pass, T::Pass, T::Pass, T::Fail, T::Pass}, T::Faulty, "of 79"},
+            {Simulator::FloppyLosesOut, 0, T::Writable, {T::Pass, T::Pass, T::Pass, T::Fail, T::Pass}, T::Faulty, "on the way back"},
+            {Simulator::Floppy40, 0, T::Writable, {T::Pass, T::Pass, T::Pass, T::Unknown, T::Pass}, T::Incomplete, "40 tracks"},
+            {Simulator::Floppy40, 4, T::Writable, {T::Pass, T::Pass, T::Pass, T::Pass, T::Pass}, T::Good, "39 tracks"},
+            {Simulator::FloppyWpStuck, 0, T::Writable, {T::Pass, T::Pass, T::Pass, T::Pass, T::Fail}, T::Faulty, "sensor or switch"},
+            {Simulator::FloppyFine, 8, T::Writable, {T::Pass, T::Pass, T::Pass, T::Pass, T::Pass}, T::Good, "Select 0", 0},
+            {Simulator::FloppyFine, 8, T::Writable, {T::Pass, T::Pass, T::Pass, T::Pass, T::Pass}, T::Good, "Select 2", 2},
+            {Simulator::FloppyNoTrack0, 8, T::Writable, {T::Pass, T::Pass, T::Fail, T::Unknown, T::Pass}, T::Faulty, "track 0 sensor", 0},
+        };
+        auto *t = w.findChild<FloppyDebug *>()->test();
+        auto *f = w.findChild<FloppyDebug *>()->lines();
+        w.findChild<Workspace *>()->applyLayout({"fdebug"});
+        int at = 0, n = 0, bad = 0, step = 0;
+        const auto check = [&bad](const QString &what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", qPrintable(what)); std::fflush(stdout); bad += !ok; };
+        const int part = qEnvironmentVariableIntValue("ATXOVP_TEST_DRIVE"), parts = qEnvironmentVariable("ATXOVP_TEST_PARTS", "1").toInt();   // several at the same time: every parts-th case
+        at = part % parts;
+        QTimer tm;
+        QObject::connect(&tm, &QTimer::timeout, &w, [&] {
+            auto *sim = w.findChild<Simulator *>();
+            const int count = int(std::size(cases));
+            if (++n > 700) { check(QString("in time (step %1, case %2)").arg(step).arg(at), false); QApplication::exit(1); return; }
+            switch (step) {
+            case 0: if (n == 5) for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Connect") b->click();
+                    if (n > 20 && sim) { f->setWay(FloppyLines::Drive); step = 1; }
+                    break;
+            case 1: f->setType(cases[at].type); sim->setFloppyFault(cases[at].fault); sim->setFloppyHead(12); t->setDisk(cases[at].disk); t->refresh(); t->setDrive(cases[at].drive); sim->setFloppySelect0(cases[at].type == 8 && !cases[at].drive); t->start();
+                    check(Simulator::floppyFaultName(cases[at].fault) + ": started", t->running());
+                    n = 0; step = 2; break;
+            case 2: if (t->running()) break;
+                    { const Case &c = cases[at];
+                      bool ok = t->health() == c.h && t->report().contains(c.says);
+                      for (int i = 0; i < T::ROWS; i++) ok &= t->result(T::Row(i)) == c.r[i];
+                      check(QString("%1, type %2, disk %3 (%4 s)").arg(Simulator::floppyFaultName(c.fault)).arg(c.type).arg(c.disk).arg(n / 20), ok);
+                      std::printf("%s\n\n", qPrintable(t->report())); }
+                    n = 0; step = 3; break;
+            case 3: if (n < 6) break;
+                    check("the drive is let go", !f->status().on);
+                    at += parts; n = 0;
+                    step = at < count ? 1 : 4; break;
+            case 4: sim->setFloppyFault(0); sim->setFloppySelect0(false); f->setType(0); t->refresh(); f->setOn(true); step = 5; n = 0; break;
+            case 5: if (f->status().on) { f->set(fl::SELB, true); step = 6; n = 0; } break;
+            case 6: if (n > 5) { t->start(); step = 7; n = 0; } break;
+            case 7: if (n == 60) { f->writeGate(); t->stop("Stopped."); step = 8; n = 0; } break;
+            case 8: if (n > 6) { check("stopped by hand: no evaluation, the lines are as before", !t->running() && t->health() == T::NoHealth && f->status().on && f->lit(fl::SELB) && !f->lit(fl::MOTA));
+                        t->start(); step = 9; n = 0; } break;
+            case 9: if (n == 40) for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Disconnect") b->click();
+                    if (n > 50) { check("cable pulled during the test: ends, no evaluation", !t->running() && t->health() == T::NoHealth); step = 10; } break;
+            case 10: std::printf("drive test: %s\n", bad ? "FAIL" : "ok"); std::fflush(stdout); QApplication::exit(bad ? 1 : 0);
+            }
+            if (sim && sim->floppyWrites()) { check("the write gate is never asked for", false); QApplication::exit(1); }
+        });
+        tm.start(50);
+        return app.exec();
+    }
+    if (qEnvironmentVariableIsSet("ATXOVP_TEST_LINES")) {
+        static int bad = 0, step = 0, n = 0;
+        static const auto check = [](const char *what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); std::fflush(stdout); bad += !ok; };
+        auto *f = w.findChild<FloppyDebug *>()->lines();
+        auto *la = w.findChild<LogicAnalyzer *>();
+        auto *rec = w.findChild<FloppyDebug *>()->recorder();
+        w.findChild<Workspace *>()->applyLayout({"logic", "fdebug"});
+        QTimer::singleShot(300, &w, [&w] { for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("Connect")) b->click(); });
+        QTimer::singleShot(800, &w, [&w] { for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("Power ON")) b->click(); });
+        auto *t = new QTimer(&w);
+        QObject::connect(t, &QTimer::timeout, &w, [=] {
+            using namespace fl;
+            static int asked = 0;
+            const auto edges = [la](const char *pin) { return int(la->view()->transitions(isaSignalIndex(pin)).size()); };
+            if (++n > 100) { check(qPrintable(QString("stuck at step %1: %2").arg(step).arg(f->text())), false); QApplication::exit(1); return; }
+            const auto next = [] { step++; n = 0; };
+            switch (step) {
+            case 0: if (n > 15) { f->setWay(FloppyLines::Drive); f->setType(0); f->setOn(true); next(); } break;
+            case 1: if (f->status().on) { check("no line is on after taking the drive", !f->status().lines && f->status().cyl == -1); f->home(); next(); } break;
+            case 2: if (n > 2) { check("track 0 without a selected drive: told", f->text().contains("refused")); f->set(SELA, true); f->set(MOTA, true); f->go(40); next(); } break;
+            case 3: if (f->status().cyl == 40) {
+                        check("select, motor and Go to track 40, track 0 first", f->lit(SELA) && f->lit(MOTA) && !f->lit(TRK00) && f->status().rpm_x10 / 10 == 300);
+                        f->step(1); f->set(SIDE, true); next();
+                    } break;
+            case 4: if (f->status().cyl == 41 && f->lit(SIDE)) {
+                        check("step in and side 1", f->lit(DIR));
+                        f->confirm = [](const QString &) { asked++; return false; };
+                        f->writeGate(); next();
+                    } break;
+            case 5: if (n > 4) {
+                        check("write gate: asked, Yeah nah writes nothing", asked == 1 && f->status().rd_pulses > 5000);
+                        f->set(WGATE, true);
+                        f->set(WDATA, true);
+                        f->confirm = [](const QString &t) { asked++; return t.contains("track 41, side 1"); };
+                        f->writeGate(); next();
+                    } break;
+            case 6: if (n > 5 && !f->lit(WGATE)) { check("write gate: one turn, only that track is erased", asked == 2 && f->status().rd_pulses < 5000); f->step(1); next(); } break;
+            case 7: if (f->status().cyl == 42 && n > 2) { check("the next track is untouched", f->status().rd_pulses > 5000); f->setWay(FloppyLines::Listen); f->setOn(true); next(); } break;
+            case 8: if (f->status().on && f->lit(SELA)) { check("listening: lines of the PC", f->status().mode == AOP_FM_TAP); f->set(MOTB, true); f->setOn(false); next(); } break;
+            case 9: if (n > 3 && !f->status().on) { check("let go", true); f->setWay(FloppyLines::Slot); la->select({"TRIG_IN", "PROBE", "TRIG_OUT", "IOW"}, "TRIG_IN", AOP_TRIG_RISING, AOP_CAP_TRIGGERED, 5000); la->run(); next(); } break;
+            case 10: if (edges("PROBE") > 6 && n > 5) {
+                        const auto &tr = la->view()->transitions(isaSignalIndex("TRIG_IN"));
+                        check("card without stream: triggered by TRIG_IN, 50 us pulse and 1 kHz probe", tr.size() == 3 && tr[2].first - tr[1].first == 50000);
+                        la->source_ = CapEngine::Sim; la->run(); next();
+                    } break;
+            case 11: if (!la->running()) {
+                        const auto &tr = la->view()->transitions(isaSignalIndex("TRIG_IN"));
+                        check("fast stream: triggered by TRIG_IN, 50 us pulse, 1 kHz probe", tr.size() == 3 && qAbs(tr[2].first - tr[1].first - 50000) < 3000 && edges("PROBE") >= 9);
+                        la->select({"TRIG_OUT", "SA0", "SA7", "IOW"}, "TRIG_OUT", AOP_TRIG_RISING, AOP_CAP_TRIGGERED, 100); la->run(); next();
+                    } break;
+            // ---- the recorder
+            case 13: if (f->status().on) { f->set(SELA, true); f->set(MOTA, true); f->go(5); next(); } break;
+            case 14: if (n > 4 && f->status().cyl == 5) { rec->choose(INDEX, AOP_TRIG_RISING, 5, 250, true); rec->arm(); next(); } break;
+            case 15: if (rec->done()) {
+                        const auto &ix = rec->view()->transitions(INDEX);
+                        int up = 0; for (const auto &x : ix) up += x.second && qAbs(x.first - rec->trigger()) < 1000;
+                        check("recording: index comes on, track 5, one turn of read pulses", up == 1 && rec->trigger() == 50000000 && rec->pulses() > 60000 && rec->text().contains("Index"));
+                        rec->choose(STEP, AOP_TRIG_RISING, -1, 50, false, true); rec->arm(); f->step(3); la->source_ = -1; next();
+                    } break;
+            case 16: if (rec->done() && n > 6) {
+                        const auto &st = rec->view()->transitions(STEP);
+                        check("recording: three steps, 3 ms apart, without read pulses", st.size() == 7 && qAbs(st[3].first - st[1].first - 3000000) < 1000 && !rec->pulses() && rec->text().contains("3 steps"));
+                        check("the ISA bus with it, delay told", edges("TRIG_OUT") >= 2 && rec->text().contains("21.4"));
+                        rec->choose(SELB, AOP_TRIG_RISING, -1, 200, false); rec->arm(); next();
+                    } break;
+            case 17: if (n == 3) { check("waiting for a line that does not come", !rec->done() && rec->text().startsWith("Waiting")); rec->now(); }
+                     if (rec->done()) { check("started by hand", rec->text().contains("by hand")); rec->choose(WGATE, AOP_TRIG_FALLING, -1, 200, true); rec->arm(); next(); } break;
+            case 18: if (n == 2) { f->confirm = [](const QString &) { return true; }; f->writeGate(); }
+                     if (rec->done()) { check("write gate goes off: write pulses before it", rec->text().contains("write pulses")); f->setWay(FloppyLines::Listen); f->setOn(true); next(); } break;
+            case 19: if (f->status().on) { rec->choose(STEP, AOP_TRIG_RISING, -1, 1000, false); rec->arm(); next(); } break;
+            case 20: if (rec->done()) {
+                        check("listening: steps of the PC", rec->text().contains("steps"));
+                        f->setOn(false);
+                        const QString dir = qEnvironmentVariable("ATXOVP_TEST_FREC");      // recordings of the card's own code
+                        const auto file = [&](const char *name) { QFile q(dir + "/" + name); return q.open(QIODevice::ReadOnly) && rec->load(q.readAll()); };
+                        if (!dir.isEmpty()) {
+                            check("file: 720 KB track", file("index_720k_one_turn.frec") && rec->pulses() > 30000 && rec->text().contains("Index")); std::printf("%s\n", qPrintable(rec->text()));
+                            check("file: 1.44 MB track", file("index_1440k_one_turn.frec") && rec->pulses() > 60000); std::printf("%s\n", qPrintable(rec->text()));
+                            check("file: steps", file("steps_no_data.frec") && rec->text().contains("steps")); std::printf("%s\n", qPrintable(rec->text()));
+                            check("file: write gate", file("write_gate.frec") && rec->text().contains("1,000 write pulses")); std::printf("%s\n", qPrintable(rec->text()));
+                        }
+                        check("a file that is no recording is refused", !rec->load(QByteArray(5000, 'x')));
+                        std::printf("floppy line, recorder and trigger pin test: %s\n", bad ? "FAIL" : "ok"); std::fflush(stdout); QApplication::exit(bad ? 1 : 0);
+                    } break;
+            case 12: if (!la->running()) {
+                        check("fast stream: triggered by TRIG_OUT at a POST code", edges("TRIG_OUT") >= 2 && edges("IOW") >= 2);
+                        f->setWay(FloppyLines::Drive); f->setOn(true); next();
+                    } break;
+            }
+        });
+        t->start(150);
+        return app.exec();
+    }
     // Test hook for screenshot reviews: ATXOVP_SCREENSHOT=<file.png> connects the simulator, powers on,
     // waits ATXOVP_SCREENSHOT_MS (default 6000) and saves the window.
     const QString shot = qEnvironmentVariable("ATXOVP_SCREENSHOT");
     if (!shot.isEmpty()) {
         const int ms = qEnvironmentVariableIntValue("ATXOVP_SCREENSHOT_MS") ? qEnvironmentVariableIntValue("ATXOVP_SCREENSHOT_MS") : 6000;
         QTimer::singleShot(300, &w, [&w] {
-            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Connect") b->click();
+            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("Connect")) b->click();
         });
         QTimer::singleShot(800, &w, [&w] {
-            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == "Power ON") b->click();
+            for (auto *b : w.findChildren<QPushButton *>()) if (b->text() == MainWindow::tr("Power ON")) b->click();
         });
         if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_PANELS"))   // e.g. floppy,hdd or tabs:floppy,hdd
             QTimer::singleShot(200, &w, [&w] {
@@ -651,6 +1572,48 @@ int main(int argc, char **argv)
                 ws->setTabs(l.startsWith("tabs:"));
                 ws->applyLayout(l.remove("tabs:").split(','));
             });
+        if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_NET"))     // the set-up box: three pictures beside the window's
+            QTimer::singleShot(2000, &w, [&w, shot] {
+                auto *p = w.findChild<NetPanel *>();
+                auto *b = p->box();
+                p->open(1);
+                b->join("Workshop", "simulated only");
+                const auto press = [b](const char *t) { for (auto *x : b->findChildren<QPushButton *>()) if (x->text().startsWith(t)) x->click(); };
+                QTimer::singleShot(400, b, [press] { press("Search for"); press("Search (8"); });
+                QTimer::singleShot(4500, b, [b, shot] { for (int i = 0; i < 2; i++) { b->page(i); b->grab().save(QString(shot).replace(".png", QString("_box%1.png").arg(i))); } });
+                QTimer::singleShot(4500 + 200, b, [press] { press("Pair"); });
+                QTimer::singleShot(4500 + 700, b, [b, shot] { b->page(2); b->grab().save(QString(shot).replace(".png", "_box2.png")); b->hide(); });
+            });
+        if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_ADAPTORS"))  // every adaptor picture beside the window's
+            QTimer::singleShot(1500, &w, [&w, shot] {
+                for (int i = 0; i < AdaptorBox::COUNT; i++) {
+                    AdaptorBox::show(&w, i);
+                    auto *d = w.findChild<AdaptorBox *>();
+                    QCoreApplication::processEvents();
+                    d->grab().save(QString(shot).replace(".png", QString("_ad%1.png").arg(i)));
+                    delete d;
+                }
+            });
+        if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_SID"))       // the SID tester: chosen type and simulated chip, such as 1,0
+            QTimer::singleShot(4000, &w, [&w] { auto *p = w.findChild<SidPanel *>(); const auto s = qEnvironmentVariable("ATXOVP_SCREENSHOT_SID").split(','); p->allow12 = [] { return true; }; p->choose(SidTest::Say(s.value(0).toInt()), s.value(1).toInt()); p->setReady(true);
+                if (const int tab = s.value(2).toInt()) { auto *b = w.findChild<SidBox *>(); b->showTab(tab); b->compare(s.value(3), s.value(4)); QObject::connect(b->catalog(), &SidCatalog::changed, b, [b, s] { b->compare(s.value(3), s.value(4)); }); } else p->start(); });
+        if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_BUSLINES"))  // the bus fault test, with this fault of the simulated card
+            QTimer::singleShot(4000, &w, [&w] { auto *t = w.findChild<FaultPanel *>(); t->setSimFault(qEnvironmentVariableIntValue("ATXOVP_SCREENSHOT_BUSLINES")); t->start(); });
+        if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_DRIVE")) {  // the automatic drive test, with this fault of the simulated drive
+            QTimer::singleShot(4000, &w, [&w] {
+                w.findChild<Simulator *>()->setFloppyFault(qEnvironmentVariableIntValue("ATXOVP_SCREENSHOT_DRIVE"));
+                w.findChild<FloppyDebug *>()->lines()->setWay(FloppyLines::Drive);
+                w.findChild<FloppyDebug *>()->test()->setDisk(FloppyTest::Writable);
+                w.findChild<FloppyDebug *>()->test()->start();
+            });
+        }
+        if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_LINES")) {  // a real drive by hand, and the trigger pins
+            auto *f = w.findChild<FloppyDebug *>()->lines();
+            auto *la = w.findChild<LogicAnalyzer *>();
+            QTimer::singleShot(4000, &w, [f] { f->setWay(FloppyLines::Drive); f->setType(0); f->setOn(true); });
+            QTimer::singleShot(4500, &w, [f, la] { f->set(fl::SELA, true); f->set(fl::MOTA, true); f->go(40); la->select({"TRIG_IN", "PROBE", "TRIG_OUT", "IOR", "IOW", "AEN"}, "TRIG_IN", AOP_TRIG_RISING, AOP_CAP_TRIGGERED, 5000); la->run(); });
+            QTimer::singleShot(6500, &w, [&w, f] { auto *r = w.findChild<FloppyDebug *>()->recorder(); r->choose(fl::STEP, AOP_TRIG_RISING, -1, 250, false); r->arm(); QTimer::singleShot(400, f, [f] { f->step(8); }); });
+        }
         if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_BIOS")) {   // a.bin|b.bin in the BIOS tools, video BIOS files after them
             const QStringList l = qEnvironmentVariable("ATXOVP_SCREENSHOT_BIOS").split('|');
             for (int i = 0; i < 2 && i < l.size(); i++) w.findChild<BiosTools *>()->load(i, l[i]);
@@ -660,8 +1623,9 @@ int main(int argc, char **argv)
             QTimer::singleShot(250, &w, [&w] {
                 w.findChild<FloppyPanel *>()->insert(0, qEnvironmentVariable("ATXOVP_SCREENSHOT_DISK"));
                 w.findChild<HddPanel *>()->open(qEnvironmentVariable("ATXOVP_SCREENSHOT_HDD"));
+                if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_FOLDER")) w.findChild<HddPanel *>()->useFolder(qEnvironmentVariable("ATXOVP_SCREENSHOT_FOLDER"));
             });
-            QTimer::singleShot(4000, &w, [&w] { w.findChild<DiskServer *>()->setRunning(true); });
+            QTimer::singleShot(4000, &w, [&w] { w.findChild<DiskServer *>()->setRunning(true); QTimer::singleShot(1500, &w, [&w] { w.findChild<HddServer *>()->setRunning(true); }); });
         }
         const bool la = qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_LA");   // grab the logic analyser instead
         if (qEnvironmentVariableIsSet("ATXOVP_SCREENSHOT_LIB"))
