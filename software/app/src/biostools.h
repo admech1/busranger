@@ -109,6 +109,12 @@ public:
     QStringList names() const;
     void select(const QString &name);
     void start();                                      // the selected one into the card, then restart the PC
+    void startAt(int place);                           // the same into this place of the card; -1 = a free one
+    void use(int place);                               // one that is in the card already, from the PC's next start on
+    void rename(int place, const QString &name);
+    void removeFromCard(int place);
+    const aop_vbios_list_t *inCard() const { return haveL_ ? &l_ : nullptr; }
+    static QString nameFor(const QString &file);       // as the card's menu will show it: plain letters, at most 24
     static QString folder();                           // where the images are kept
     static QString problem(const QByteArray &d);       // empty = the card will take it
 signals:
@@ -121,6 +127,11 @@ private:
     void refresh();
     void showState();
     void next();
+    void vb(uint8_t op, int place, const QString &name = {});
+    void begin();
+    void finish();
+    QString cardName(int place) const;
+    int cardRow() const;
     void end(const QString &err);
     QByteArray current(QString *name = nullptr) const;
     Link *link_ = nullptr;
@@ -134,5 +145,15 @@ private:
     QByteArray image_;
     aop_gfx_status_t st_{};
     bool haveSt_ = false;
-    int phase_ = 0, off0_ = 0;                         // 1 begin, 2 chunks, 3 end, 4 restart
+    int phase_ = 0, off0_ = 0;                         // 1 begin, 2 chunks, 3 end, 4 restart, 5 name, 6 choose, 7 rename or delete, 8 use
+    aop_vbios_list_t l_{};                             // the video BIOSes in the card
+    bool haveL_ = false;                               // else older firmware: one place only
+    int place_ = 0;
+    uint8_t seq_ = 0;
+    QString name_;
+    QWidget *card_;
+    QTableWidget *in_;
+    QComboBox *to_;
+    QLabel *toLbl_;
+    QPushButton *use_, *ren_, *del_;
 };

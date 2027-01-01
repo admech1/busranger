@@ -1,9 +1,11 @@
 // Small light with a name: flashes on activity, or stays on.
 #pragma once
 #include <QColor>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 
 class Lamp : public QWidget {
 public:
@@ -15,10 +17,12 @@ public:
     }
     void flash(const QColor &c) { col_ = c; lit_ = true; off_.start(140); update(); }
     void hold(bool on, const QColor &c = QColor(0x4C, 0xC3, 0x6A)) { off_.stop(); col_ = c; lit_ = on; update(); }
+    void setClick(std::function<void()> f) { click_ = std::move(f); setCursor(Qt::PointingHandCursor); }
     bool lit() const { return lit_; }
     QSize sizeHint() const override { return {20 + (name_.isEmpty() ? 0 : fontMetrics().horizontalAdvance(name_) + 8), 22}; }
     QSize minimumSizeHint() const override { return sizeHint(); }
 protected:
+    void mouseReleaseEvent(QMouseEvent *e) override { if (click_ && rect().contains(e->position().toPoint())) click_(); }
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
@@ -34,6 +38,7 @@ protected:
 private:
     QString name_;
     QColor col_;
+    std::function<void()> click_;
     bool lit_ = false;
     QTimer off_;
 };

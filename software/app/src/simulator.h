@@ -1,6 +1,7 @@
 // Simulated rig: an ISA card + sense board pair that speaks the real wire protocol.
 // Lets the app be built and tested before any firmware exists.
 #pragma once
+#include "floppysimrec.h"
 #include <QMap>
 #include <QObject>
 #include <QElapsedTimer>
@@ -9,6 +10,7 @@
 #include "atxovp_proto.h"
 #include "aop_kbd.h"
 #include "aop_screen.h"
+#include "cardbiossim.h"
 #include <QPair>
 #include <QVector>
 
@@ -25,6 +27,15 @@ public:
     // Fault scenarios (driven from the app's "Simulator" menu)
     void injectOvercurrent(int rail);
     void setSensorLost(bool on) { simLost_ = on; }       // the DS18B20 on the processor stops answering
+    QImage cardPicture() const { return cb_.picture(); } // the card BIOS's screens; null = the PC's own text screen
+    const CardBiosSim &cardBios() const { return cb_; }
+    void newCard(bool withMenu);                         // two video BIOSes stored, graphics card and menu on; or a blank card
+    enum FloppyFault { FloppyFine, FloppyNone, FloppySlow, FloppyNearSlow, FloppyShaky, FloppyEmpty, FloppyNoIndex, FloppyNoTrack0, FloppyJammed, FloppyLosesIn, FloppyLosesOut, Floppy40, FloppyWpStuck, FloppyFaults };
+    static QString floppyFaultName(int f);
+    void setFloppyFault(int f) { flFault_ = f; }
+    void setFloppySelect0(bool on) { flSel0_ = on; }     // a drive with Shugart pins, jumper on select 0
+    int floppyWrites() const { return flWrites_; }       // how often the write gate was asked for
+    void setFloppyHead(int t) { simHead_ = t; }
     void setHangAtCode(int code) { hangCode_ = code; }   // -1 = no hang
 
 signals:
@@ -95,20 +106,53 @@ private:
     bool scrUsed_ = false, scrCursor_ = false;
     void diskTick(uint64_t t);     // the simulated PC reads its floppy
     aop_slot_status_t simSlot_{};
+    aop_vbios_list_t simVb_{0, 0, 0xFF, AOP_VBIOS_PLACES, {}};
+    aop_menu_cfg_t simMenu_{};
+    bool vbSplash_[AOP_VBIOS_PLACES] = {}, vbMenu_[AOP_VBIOS_PLACES] = {};   // what the stored image can do: start-up screen, card BIOS
+    CardBiosSim cb_;
+    CardBiosSim::Set menuSet() const;
+    void menuSave(const CardBiosSim::Set &s);
+    void cardBiosAt(uint8_t post, uint64_t t);
+    void restartPc();
+    int slotAt(int nth) const;
+    uint8_t keysDown_[AOP_KBD_KEYS] = {};
     aop_gfx_status_t simGfx_{};               // graphics card: stored video BIOS
     aop_fw_begin_t simUp_{};
     aop_romemu_status_t simRom_{};
     QByteArray simImg_, simChip_;             // video BIOS being loaded, BIOS chip on the ROM cable
     uint8_t simIp_[4] = {169, 254, 15, 15};
     uint16_t simPort_ = 5015;
+    aop_net_cfg_t simNet_{0, {}, {}, {}, {}, {}, "BUSRANGER"};   // a made-up home network: 192.168.1.x
+    aop_wifi_net_t simWifi_{};
+    aop_bt_status_t simBt_{0, 0, 0, 0xFF, 0, 0, {}, 0, {}};
+    uint64_t wifiAt_ = 0, btAt_ = 0;
+    bool wifiGood_ = false;
+    void simIp(uint8_t *b, int last) const { b[0] = 192; b[1] = 168; b[2] = 1; b[3] = uint8_t(last); }
     void romCmd(const aop_hdr_t *hdr, const uint8_t *payload);
+    void floppyCmd(const aop_hdr_t *hdr, const uint8_t *payload);   // a made-up 1.44 MB drive on the drive adaptor
+    void floppyLines(int seq);
+    aop_floppy_lines_t simFl_{};
+    void floppyMove();
+    int flFault_ = 0, flWrites_ = 0, flLeft_ = 0, flDir_ = 0;
+    bool flHome_ = false, flSel0_ = false;
+    bool flSel(uint16_t l) const { return l & (flSel0_ ? AOP_FL_MOTOR_A : AOP_FL_SELECT_A); }
+    bool flMotor(uint16_t l) const { return flSel0_ ? l & AOP_FL_MOTOR_B : l & (AOP_FL_MOTOR_A | AOP_FL_MOTOR_B); }
+    uint32_t flEach_ = 0;
+    uint64_t flStep_ = 0;
+    int simHead_ = 12;                                               // where its heads really are
+    bool simChange_ = true, simErased_[2][90] = {};
+    FloppySimRec flRec_;
+    void floppyRec(const aop_hdr_t *hdr, const uint8_t *payload);
+    void floppyRecStatus(int seq, uint8_t err = 0);
+    uint64_t flTurn_ = 0, flPc_ = 0;                                 // next index hole, next visit of the PC
+    uint64_t flCmd_ = 0, flNext_ = 0, flGate_ = 0;
     aop_hdd_status_t simHdd_{};
     uint32_t simHddLba_ = 0;
     uint64_t nextHdd_ = 0;
     QByteArray simSec_;                       // boot sector as it came: written back once
     void hddTick(uint64_t t);
 public:
-    int mouseX = 0, mouseY = 0, mouseB = 0, saved = -1;   // what the simulated card got
+    int mouseX = 0, mouseY = 0, mouseB = 0, saved = -1; QByteArray menuKeys;   // what the simulated card got
 private:
     aop_disk_mount_t simDisk_[2] = {};
     uint64_t nextDisk_ = 0;

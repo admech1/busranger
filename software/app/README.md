@@ -20,3 +20,16 @@ Keep the `protocol` folder beside `app`. On Windows, use the MSVC build of Qt an
 
 - Windows: run `windeployqt build\atxovp.exe` once, then start `build\atxovp.exe`
 - Linux: `./build/atxovp`
+
+## AI assistants
+Claude, Grok or any other AI on the same computer can read the card and control the test PC. It is off until you switch it on.
+
+1. Open the panel **AI assistants** and tick "Let AI assistants connect to this app".
+2. Choose your assistant there, press Copy, and run or paste the text where the panel says.
+3. Ask the assistant something, such as "switch the PC on and tell me where it stops".
+
+Reading and the E-STOP always work. For power, reset, keys and disks the app asks you first, unless you allow them in the panel. "On without asking for" has a time limit
+and ends early with an E-STOP or a fault. ARM, trip limits, single voltages, alarms and firmware are never open to an AI.
+
+What an AI is told about the card, and how far each reading can be trusted: [ai/BUSRANGER_FOR_AI.md](ai/BUSRANGER_FOR_AI.md). Without MCP: `busranger-ai describe`,
+`busranger-ai tools`, `busranger-ai get_status`. For a chat website: "Copy report for a chat". Test: `python3 tests/test_ai.py BUILD_FOLDER`.

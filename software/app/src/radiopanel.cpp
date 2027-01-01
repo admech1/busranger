@@ -1,5 +1,6 @@
 #include "radiopanel.h"
 #include "aop_kbd.h"
+#include "keylayout.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -31,19 +32,7 @@ QString hex(const uint8_t *p, int n)
     for (int i = 0; i < n; i++) l << QString("%1").arg(p[i], 2, 16, QChar('0')).toUpper();
     return l.join(' ');
 }
-// US layout: character -> HID usage, shifted or not
-bool charKey(QChar ch, uint8_t &mods, uint8_t &usage)
-{
-    const char c = ch.toLatin1();
-    mods = 0;
-    if (c >= 'a' && c <= 'z') { usage = uint8_t(4 + c - 'a'); return true; }
-    if (c >= 'A' && c <= 'Z') { usage = uint8_t(4 + c - 'A'); mods = 2; return true; }
-    static const char plain[] = "1234567890\n\x1b\b\t -=[]\\\x01;'`,./", shift[] = "!@#$%^&*()\x01\x01\x01\x01\x01_+{}|\x01:\"~<>?";
-    if (!c || c == 1) return false;
-    if (const char *p = std::strchr(plain, c)) { usage = uint8_t(0x1E + (p - plain)); return true; }
-    if (const char *p = std::strchr(shift, c)) { usage = uint8_t(0x1E + (p - shift)); mods = 2; return true; }
-    return false;
-}
+bool charKey(QChar ch, uint8_t &mods, uint8_t &usage) { return kl::key(kl::testPc(), ch, mods, usage); }
 }
 
 // ================================================================ key capture
@@ -52,6 +41,15 @@ KeyPad::KeyPad(QWidget *parent) : QWidget(parent)
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_InputMethodEnabled, false);
     setMinimumHeight(90);
+}
+
+bool RadioPanel::canType(QChar c, uint8_t *mods, uint8_t *usage)
+{
+    uint8_t m = 0, u = 0;
+    const bool ok = charKey(c, m, u);
+    if (mods) *mods = m;
+    if (usage) *usage = u;
+    return ok;
 }
 
 uint8_t KeyPad::usageOf(quint32 sc)
@@ -180,7 +178,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
     rv->addLayout(b);
     auto *tl = new QHBoxLayout;
     text_ = new QLineEdit;
-    text_->setPlaceholderText(tr("Text to type (US layout)"));
+    text_->setPlaceholderText(tr("Text to type"));
     auto *typ = new QPushButton(tr("Type it"));
     auto *typEnter = new QPushButton(tr("Type it + Enter"));
     tl->addWidget(text_, 1);
@@ -234,6 +232,8 @@ void RadioPanel::setLink(Link *l)
     poll_.stop(); pump_.stop(); keep_.stop();
     q_.clear();
     held_ = last_ = Rep();
+    phys_ = 0;
+    as_.clear();
     linkOn_ = scanning_ = false;
     seenMs_ = statusMs_ = 0;
     scanCount_ = -1;
@@ -279,7 +279,7 @@ void RadioPanel::showWifi()
                  .arg(st_.rssi_dbm).arg(st_.ip[0]).arg(st_.ip[1]).arg(st_.ip[2]).arg(st_.ip[3]);
         c = tr("WiFi %1 dBm").arg(st_.rssi_dbm);
         break;
-    default: s += statusMs_ ? tr("Ready, Wi-Fi off (it only turns on when needed). Not joined to a network.")
+    default: s += statusMs_ ? tr("Ready, Wi-Fi off. Join a network in the Network panel, Set up.")
                             : tr("Ready. This firmware does not report its Wi-Fi state (needs 0.2.0)."); c = tr("WiFi ready");
     }
     if (scanCount_ >= 0) s += tr("<br>Last scan: %1 networks").arg(scanCount_);
@@ -311,7 +311,7 @@ void RadioPanel::onFrame(const Frame &f)
         break;
     case AOP_WIFI_AP: {
         aop_wifi_ap_t a;
-        if (n < int(sizeof a)) break;
+        if (n < int(sizeof a) || !scanning_) break;      // the set-up box searches too
         std::memcpy(&a, p, sizeof a);
         static const char *const auth[] = {"open", "WEP", "WPA", "WPA2", "WPA/WPA2", "WPA2 Enterprise", "WPA3", "WPA2/WPA3", "WAPI", "OWE"};
         const QString name = a.ssid_len ? QString::fromUtf8(a.ssid, std::min<int>(a.ssid_len, 32)) : tr("(hidden)");
@@ -359,9 +359,28 @@ void RadioPanel::onFrame(const Frame &f)
 
 void RadioPanel::keyEvent(uint8_t u, bool down)
 {
-    if (u >= 0xE0) held_.mods = uint8_t(down ? held_.mods | (1 << (u - 0xE0)) : held_.mods & ~(1 << (u - 0xE0)));
-    else if (!down) held_.keys.removeAll(u);
-    else if (!held_.keys.contains(u) && held_.keys.size() < int(AOP_KBD_KEYS)) held_.keys << u;
+    const kl::Layout from = kl::mine(), to = kl::testPc();
+    if (u >= 0xE0) phys_ = uint8_t(down ? phys_ | (1 << (u - 0xE0)) : phys_ & ~(1 << (u - 0xE0)));
+    else if (!down) { held_.keys.removeAll(as_.value(u, u)); as_.remove(u); }
+    else if (!as_.contains(u) && held_.keys.size() < int(AOP_KBD_KEYS)) {
+        uint8_t k = u, m = phys_;
+        if (from != to) {                              // the key that gives the same character on the test PC
+            const bool shift = phys_ & 0x22, gr = phys_ & 0x40, combo = phys_ & 0x15;      // with Ctrl or Alt only the letter counts
+            const QChar c = kl::character(from, u, shift && !combo, gr && !combo);
+            uint8_t cm = 0;
+            if (!c.isNull()) {
+                if (!kl::key(to, c, cm, k)) { note(tr("not on the test PC's keyboard, left out: %1").arg(c)); return; }
+                m = combo ? phys_ : uint8_t((phys_ & ~0x62) | cm);
+            }
+        }
+        as_[u] = k;
+        if (m != held_.mods) { held_.mods = m; push(held_); }     // Shift first, then the key
+        if (!held_.keys.contains(k)) held_.keys << k;
+        held_.mods = m;
+        push(held_);
+        return;
+    }
+    if (from == to || held_.keys.isEmpty()) held_.mods = from == to ? phys_ : uint8_t(phys_ & (to == kl::US ? ~0x40 : ~0));
     push(held_);
 }
 
@@ -375,6 +394,11 @@ void RadioPanel::remoteTap(uint8_t mods, uint8_t usage)
 {
     if (!remote_) mode_->setCurrentIndex(mode_->findData(int(AOP_KBD_ADAPTER)));
     tap(mods, usage);
+}
+void RadioPanel::remoteText(const QString &t)
+{
+    if (!remote_) mode_->setCurrentIndex(mode_->findData(int(AOP_KBD_ADAPTER)));
+    typeText(t);
 }
 void RadioPanel::remoteKey(uint8_t usage, bool down) { keyEvent(usage, down); }
 
@@ -394,7 +418,7 @@ void RadioPanel::typeText(const QString &t)
         uint8_t m, u;
         if (charKey(c, m, u)) tap(m, u); else bad += c;
     }
-    if (!bad.isEmpty()) note(tr("not on a US keyboard, left out: %1").arg(bad));
+    if (!bad.isEmpty()) note(tr("not on the test PC's keyboard, left out: %1").arg(bad));
 }
 
 void RadioPanel::push(const Rep &r)
@@ -549,6 +573,28 @@ int RadioPanel::selfTest()
     status(0x88); check("AT port, module is the keyboard", good && said.contains("AT"));
     status(0xA0); check("PC off", !good && said.contains("off"));
     status(0x02); check("older module: still typing", good);
+    // German keyboard here, test PC in BIOS or plain DOS: the characters on the keys arrive
+    const auto us = [&](std::initializer_list<quint32> down) {
+        l.reps = R();
+        for (quint32 k : down) send(QEvent::KeyPress, 0, k);
+        for (auto k = std::rbegin(down); k != std::rend(down); ++k) send(QEvent::KeyRelease, 0, *k);
+        run(200);
+        for (const auto &r : l.reps) if (r.nkeys) return int(r.mods) << 8 | r.keys[0];
+        return -1;
+    };
+    w.setLink(&l);
+    w.pad_->active_ = true;
+    kl::set(kl::German, kl::US);
+    check("QWERTZ: Y and Z", us({0x2C}) == 0x1C && us({0x15}) == 0x1D);
+    check("QWERTZ: / : \\ @ | < arrive as on a US keyboard", us({0x2A, 0x08}) == 0x38 && us({0x2A, 0x34}) == 0x233 && us({0x138, 0x0C}) == 0x31 && us({0x138, 0x10}) == 0x21F && us({0x138, 0x56}) == 0x231 && us({0x56}) == 0x236);
+    check("QWERTZ: Shift is let go for / and nothing stays down", l.reps.size() >= 2 && us({0x2A, 0x08}) == 0x38 && is(l.reps[1], 0, {}) && is(l.reps.last(), 0, {}));
+    check("QWERTZ: Ctrl+Z, F1 and cursor keys", us({0x1D, 0x15}) == 0x11D && us({0x3B}) == 0x3A && us({0x148}) == 0x52);
+    check("QWERTZ: a-umlaut is not on a US keyboard, left out", us({0x28}) == -1);
+    kl::set(kl::German, kl::German);
+    check("both German: keys by their place", us({0x2C}) == 0x1D && us({0x28}) == 0x34 && us({0x138, 0x0C}) == 0x402D);
+    uint8_t um = 0, uu = 0;
+    check("text for a German test PC", charKey('\\', um, uu) && um == 0x40 && uu == 0x2D && charKey(QChar(0xE4), um, uu) && uu == 0x34 && charKey('z', um, uu) && uu == 0x1C);
+    kl::set(kl::US, kl::US);
     w.setLink(nullptr);
     std::puts(bad ? "FAILED" : "all passed");
     std::fflush(stdout);

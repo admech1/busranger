@@ -86,8 +86,8 @@ int CycleModel::rowOf(uint64_t n) const
 QVariant CycleModel::headerData(int s, Qt::Orientation o, int role) const
 {
     if (o != Qt::Horizontal || role != Qt::DisplayRole) return {};
-    static const char *const h[] = {"Time (µs)", "Since last (µs)", "Cycle", "Address", "Data", "Length", "Note"};
-    return QString::fromUtf8(h[s]);
+    static const char *const h[] = {QT_TRANSLATE_NOOP("CapturePanel", "Time (µs)"), QT_TRANSLATE_NOOP("CapturePanel", "Since last (µs)"), QT_TRANSLATE_NOOP("CapturePanel", "Cycle"), QT_TRANSLATE_NOOP("CapturePanel", "Address"), QT_TRANSLATE_NOOP("CapturePanel", "Data"), QT_TRANSLATE_NOOP("CapturePanel", "Length"), QT_TRANSLATE_NOOP("CapturePanel", "Note")};
+    return CapturePanel::tr(h[s]);
 }
 
 QVariant CycleModel::data(const QModelIndex &i, int role) const
@@ -164,7 +164,7 @@ CapturePanel::CapturePanel(QWidget *parent) : QWidget(parent, Qt::Window), model
     cycles_ = new QCheckBox(tr("Bus cycles:"));
     cycles_->setChecked(true);
     r1->addWidget(cycles_);
-    const char *const kn[4] = {"I/O", "Memory", "DMA", "Refresh"};
+    const char *const kn[4] = {QT_TR_NOOP("I/O"), QT_TR_NOOP("Memory"), QT_TR_NOOP("DMA"), QT_TR_NOOP("Refresh")};
     for (int i = 0; i < 4; i++) {
         kind_[i] = new QCheckBox(tr(kn[i]));
         kind_[i]->setChecked(i < 3);
@@ -357,6 +357,7 @@ void CapturePanel::applyFilter()
 
 void CapturePanel::start()
 {
+    if (before) before();
     CapEngine::Setup s;
     s.source = CapEngine::Source(source_->currentData().toInt());
     s.cycles = cycles_->isChecked();

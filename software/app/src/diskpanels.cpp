@@ -1,9 +1,14 @@
 #include "diskpanels.h"
+#include "floppylines.h"
+#include "folderdisk.h"
+#include "floppyrec.h"
+#include "floppytest.h"
 #include "lamp.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -533,7 +538,7 @@ void FloppyPanel::refresh()
 }
 
 // ================================================================ hard disk images
-HddPanel::HddPanel(HddServer *srv, QWidget *parent) : QWidget(parent), srv_(srv)
+HddPanel::HddPanel(HddServer *srv, QWidget *parent) : QWidget(parent), srv_(srv), folder_(new FolderDisk(srv, this))
 {
     auto *v = new QVBoxLayout(this);
     auto *top = new QHBoxLayout;
@@ -554,7 +559,10 @@ HddPanel::HddPanel(HddServer *srv, QWidget *parent) : QWidget(parent), srv_(srv)
         srv_->setRunning(!on);
     });
     restart_ = new QPushButton(tr("Restart the PC"));
-    connect(restart_, &QPushButton::clicked, this, &HddPanel::restartWanted);
+    connect(restart_, &QPushButton::clicked, this, [this] {
+        if (srv_->inUse() && !box_->quiet && QMessageBox::question(this, tr("Restart the PC"), tr("Programs on the test PC lose what they have not saved.\n\nRestart it now?")) != QMessageBox::Yes) return;
+        emit restartWanted();
+    });
     top->addWidget(lamp_);
     top->addWidget(state_, 1);
     top->addWidget(restart_);
@@ -562,6 +570,19 @@ HddPanel::HddPanel(HddServer *srv, QWidget *parent) : QWidget(parent), srv_(srv)
     v->addLayout(top);
     auto *b = new QHBoxLayout;
     auto *nw = new QPushButton(tr("New hard disk...")), *op = new QPushButton(tr("Open image..."));
+    auto *fo = new QPushButton(tr("Use a folder..."));
+    fo->setToolTip(tr("The test PC gets a folder of this computer as a hard disk. What it saves goes into a separate folder."));
+    connect(fo, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getExistingDirectory(this, tr("Folder for the test PC"), folder_->folder().isEmpty() ? lastDir() : folder_->folder());
+        if (!f.isEmpty()) useFolder(f);
+    });
+    show_ = new QPushButton(tr("Open the folder"));
+    connect(show_, &QPushButton::clicked, this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(folder_->folder())); });
+    saved_ = new QPushButton(tr("Open the saved files"));
+    saved_->setToolTip(tr("What the test PC saved on this disk"));
+    connect(saved_, &QPushButton::clicked, this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(folder_->saves())); });
+    connect(folder_, &FolderDisk::note, srv_, &HddServer::note);
+    connect(folder_, &FolderDisk::changed, this, &HddPanel::refresh);
     close_ = new QPushButton(tr("Close image"));
     ro_ = new QCheckBox(tr("Write protect"));
     connect(nw, &QPushButton::clicked, this, [this] { const QString f = newImageDialog(this, true); if (!f.isEmpty()) open(f); });
@@ -570,8 +591,8 @@ HddPanel::HddPanel(HddServer *srv, QWidget *parent) : QWidget(parent), srv_(srv)
         if (!f.isEmpty()) { keepDir(f); open(f); }
     });
     connect(close_, &QPushButton::clicked, this, [this] { open({}); });
-    connect(ro_, &QCheckBox::clicked, this, [this](bool on) { if (!srv_->setReadOnly(on)) busy(); refresh(); box_->setImage(srv_->file(), srv_->readOnly()); });
-    for (QWidget *x : {static_cast<QWidget *>(nw), static_cast<QWidget *>(op), static_cast<QWidget *>(close_), static_cast<QWidget *>(ro_)}) b->addWidget(x);
+    connect(ro_, &QCheckBox::clicked, this, [this](bool on) { if (!srv_->setReadOnly(on)) busy(); refresh(); box_->setImage(srv_->file(), srv_->readOnly() || FolderDisk::isCopy(srv_->file())); });
+    for (QWidget *x : {static_cast<QWidget *>(nw), static_cast<QWidget *>(op), static_cast<QWidget *>(fo)}) b->addWidget(x);
     b->addStretch(1);
     auto *set = new QToolButton;
     set->setText(tr("Settings"));
@@ -596,13 +617,17 @@ HddPanel::HddPanel(HddServer *srv, QWidget *parent) : QWidget(parent), srv_(srv)
     info_->setObjectName("muted");
     info_->setWordWrap(true);
     v->addWidget(info_);
+    auto *own = new QHBoxLayout;                      // what goes with the disk that is open
+    for (QWidget *x : {static_cast<QWidget *>(show_), static_cast<QWidget *>(saved_), static_cast<QWidget *>(close_), static_cast<QWidget *>(ro_)}) own->addWidget(x);
+    own->addStretch(1);
+    v->addLayout(own);
     box_ = new ImageBox;
     box_->busyText = tr("The test PC is using this hard disk and keeps parts of it in memory. Switch the PC off first, then change the files.");
     box_->before = [this] { return srv_->take(); };
     box_->after = [this] { srv_->giveBack(); };
     v->addWidget(box_, 1);
     connect(box_, &ImageBox::imageDropped, this, &HddPanel::open);
-    connect(srv_, &HddServer::changed, this, [this] { if (srv_->file() != box_->file()) box_->setImage(srv_->file(), srv_->readOnly()); refresh(); });
+    connect(srv_, &HddServer::changed, this, [this] { if (srv_->file() != box_->file()) box_->setImage(srv_->file(), srv_->readOnly() || FolderDisk::isCopy(srv_->file())); refresh(); });
     connect(srv_, &HddServer::written, box_, &ImageBox::reload);
     connect(srv_, &HddServer::activity, this, [this](bool w) { lamp_->flash(w ? QColor(0xFF, 0x60, 0x60) : QColor(0x4C, 0xC3, 0x6A)); });
     refresh();
@@ -615,11 +640,20 @@ void HddPanel::busy()
     QMessageBox::information(this, tr("Hard disk in use"), tr("The test PC is using this hard disk. Switch the PC off first."));
 }
 
+bool HddPanel::useFolder(const QString &f)
+{
+    QString err;
+    if (folder_->use(f, &err)) return true;
+    if (!box_->quiet) QMessageBox::warning(this, tr("Folder for the test PC"), err);
+    return false;
+}
+
 void HddPanel::open(const QString &f)
 {
     QString err;
     if (!srv_->open(f, &err)) { if (!box_->quiet) QMessageBox::warning(this, tr("Hard disk image"), err); return; }
-    box_->setImage(srv_->file(), srv_->readOnly());
+    if (!FolderDisk::isCopy(f)) folder_->stop();
+    box_->setImage(srv_->file(), srv_->readOnly() || FolderDisk::isCopy(srv_->file()));
     refresh();
 }
 
@@ -639,15 +673,32 @@ void HddPanel::refresh()
         break;
     }
     const bool on = srv_->state() == HddServer::On || srv_->state() == HddServer::Armed;
-    restart_->setVisible(srv_->state() == HddServer::On && !srv_->inUse());
+    const bool fold = !folder_->folder().isEmpty(), old = fold && folder_->waiting() && srv_->inUse();
+    restart_->setVisible(srv_->state() == HddServer::On && (!srv_->inUse() || old));
     run_->setText(on ? tr("Take it away") : tr("Give it to the PC"));
     run_->setEnabled(on ? !srv_->inUse() : srv_->state() == HddServer::Off && any);
     run_->setToolTip(on && srv_->inUse() ? tr("Switch the test PC off first") : QString());
-    close_->setEnabled(any);
+    close_->setEnabled((any || fold) && !srv_->inUse());
+    close_->setText(fold ? tr("Stop using the folder") : tr("Close image"));
+    show_->setVisible(fold);
+    saved_->setVisible(fold && QFileInfo(folder_->saves()).isDir());
+    close_->setVisible(any || fold);
+    ro_->setVisible(any && !fold);
     ro_->setEnabled(any);
     ro_->setChecked(any && srv_->readOnly());
-    info_->setVisible(any);
-    info_->setText(tr("<b>%1</b>, %2").arg(QFileInfo(srv_->file()).fileName().toHtmlEscaped(), srv_->geometry()));
+    info_->setVisible(any || fold);
+    if (!fold) { info_->setText(tr("<b>%1</b>, %2").arg(QFileInfo(srv_->file()).fileName().toHtmlEscaped(), srv_->geometry())); return; }
+    QString t = tr("Folder <b>%1</b>").arg(QDir::toNativeSeparators(folder_->folder()).toHtmlEscaped());
+    if (folder_->shown()) t += ", " + tr("%L1 files, %2").arg(folder_->files()).arg(sizeText(quint64(folder_->bytes())));
+    t += "<br>" + tr("The test PC works on a copy, so your files stay as they are. What it saves goes into <b>%1</b>.").arg(QDir::toNativeSeparators(folder_->saves()).toHtmlEscaped());
+    if (folder_->saving()) t += "<br>" + tr("Saving what the test PC wrote...");
+    else if (folder_->saved()) t += "<br>" + (folder_->saved() == 1 ? tr("1 file saved.") : tr("%L1 files saved.").arg(folder_->saved()));
+    const QString warn = "<br><span style='color:#FFC94D'>%1</span>";
+    if (!folder_->error().isEmpty()) t += warn.arg(folder_->error().toHtmlEscaped());
+    else if (folder_->working()) t += "<br>" + tr("Copying the folder...");
+    else if (old) t += warn.arg(tr("The folder has changed. The test PC sees that after its next start."));
+    if (const QStringList l = folder_->leftOut(); !l.isEmpty()) t += warn.arg(tr("Left out (links, files in use, or damaged): %1").arg((QStringList(l.mid(0, 3)).join(", ") + (l.size() > 3 ? ", ... (" + QString::number(l.size()) + ")" : QString())).toHtmlEscaped()));
+    info_->setText(t);
 }
 
 // ================================================================ floppy debug
@@ -681,7 +732,24 @@ void TrackMap::paintEvent(QPaintEvent *)
 
 FloppyDebug::FloppyDebug(DiskServer *s, QWidget *parent) : QWidget(parent), srv_(s)
 {
-    auto *v = new QVBoxLayout(this);
+    auto *all = new QVBoxLayout(this);
+    lines_ = new FloppyLines(s);
+    all->addWidget(lines_);
+    test_ = new FloppyTest(lines_);
+    all->addWidget(test_);
+    test_->hide();
+    sectors_ = new QWidget;
+    auto *v = new QVBoxLayout(sectors_);
+    v->setContentsMargins(0, 0, 0, 0);
+    all->addWidget(sectors_, 1);
+    rec_ = new FloppyRec;
+    all->addWidget(rec_, 1);
+    auto *rest = new QWidget;                         // keeps the rest at the top when there is nothing below
+    all->addWidget(rest, 1);
+    rest->hide();
+    rec_->hide();
+    connect(lines_, &FloppyLines::cable, rec_, &FloppyRec::setReady);
+    connect(lines_, &FloppyLines::wayChanged, this, [this, rest](int w) { sectors_->setVisible(w == FloppyLines::Slot); test_->setVisible(w == FloppyLines::Drive); test_->refresh(); rec_->setVisible(w == FloppyLines::Drive || w == FloppyLines::Listen); rest->setVisible(w == FloppyLines::Emulate); });
     line_ = new QLabel;
     line_->setWordWrap(true);
     v->addWidget(line_);
@@ -734,7 +802,7 @@ void FloppyDebug::refresh()
     const auto &s = srv_->status();
     map_[0]->setHead(s.cyl[0]);
     map_[1]->setHead(s.cyl[1]);
-    if (!srv_->running()) { line_->setText(tr("The test PC does not have the floppy drives. Start them on the Floppy disks panel.")); return; }
+    if (!srv_->running()) { line_->clear(); return; }
     line_->setText(tr("Controller at %1, IRQ %2.  Motor A %3, B %4.  Heads on track %5 and %6.  Card: %7 read, %8 written, %9 commands with an error.")
                        .arg(s.cfg.options & AOP_SO_FDC370 ? "370" : "3F0").arg(s.cfg.fdc_irq).arg(s.motors & 1 ? tr("on") : tr("off"), s.motors & 2 ? tr("on") : tr("off"))
                        .arg(s.cyl[0]).arg(s.cyl[1]).arg(s.reads).arg(s.writes).arg(s.errors));

@@ -1,4 +1,5 @@
 #include "screenpanel.h"
+#include "simulator.h"
 #include <QMouseEvent>
 #include <QApplication>
 #include <QCheckBox>
@@ -345,6 +346,13 @@ bool ScreenPanel::wantsPicture() const { return link_ && !sim_ && (win_->current
 
 void ScreenPanel::pictureTick()
 {
+    if (auto *s = qobject_cast<SimLink *>(link_)) {    // the simulated PC: the card BIOS's screens, then its text screen
+        const QImage i = s->sim()->cardPicture();
+        if (!i.isNull()) { view_->setPicture(i); simPic_ = true; info_->setText(tr("%1 x %2, card BIOS").arg(i.width()).arg(i.height())); }
+        else if (simPic_) { simPic_ = false; view_->setPicture({}); refresh(); }
+        return;
+    }
+    simPic_ = false;
     const bool want = wantsPicture() && isVisible();
     if (want != pic_.isRunning()) {
         if (want) pic_.begin(QSettings().value("screen/address", "169.254.15.15").toString());
@@ -385,6 +393,7 @@ void ScreenPanel::setLink(Link *l)
     gfxOn_->setEnabled(false);
     gfxOn_->setChecked(false);
     view_->setActive(false);
+    view_->setPicture({});
     sim_ = qobject_cast<SimLink *>(l) != nullptr;
     setWindowTitle(sim_ ? tr("SIMULATED - screen of the PC under test") : tr("Screen of the PC under test"));
     if (l) {
@@ -441,7 +450,7 @@ void ScreenPanel::refresh()
                                          "does not use the ISA slot. What was on the screen before the ISA card started is missing until the PC draws it again."));
     else view_->setMessage({});
     view_->setColours(colours);
-    if (wantsPicture()) return;                       // pictureTick writes the rest
+    if (simPic_ || wantsPicture()) return;                       // pictureTick writes the rest
     info_->setText(chars ? tr("%1 x %2 text, %3").arg(g.cols).arg(g.rows).arg(colours ? tr("colours") : tr("no colours seen")) : QString());
     info_->setToolTip(colours ? QString() : tr("A 16-bit video card gets the colours on the 16-bit part of the slot, which the Rev 2.17 card does not read."));
     view_->update();

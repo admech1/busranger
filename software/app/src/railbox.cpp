@@ -1,4 +1,5 @@
 #include "railbox.h"
+#include <QStringList>
 #include <QDateTime>
 #include <QGridLayout>
 #include <QLabel>
@@ -31,9 +32,9 @@ RailBox::RailBox(QWidget *parent) : QWidget(parent)
     auto *g = new QGridLayout(this);
     g->setHorizontalSpacing(6);
     g->setVerticalSpacing(4);
-    const char *heads[] = {"Rail", "PSU side", "PC side", "Current", "Alarms"};
+    const char *heads[] = {QT_TR_NOOP("Rail"), QT_TR_NOOP("PSU side"), QT_TR_NOOP("PC side"), QT_TR_NOOP("Current"), QT_TR_NOOP("Alarms")};
     for (int c = 0; c < 5; c++) {
-        auto *h = head_[c] = new QLabel(heads[c]);
+        auto *h = head_[c] = new QLabel(tr(heads[c]));
         h->setStyleSheet("color:#8A9099;font-weight:bold;");
         g->addWidget(h, 0, c == 4 ? 4 : c, 1, c == 4 ? LAMP_COUNT : 1, Qt::AlignCenter);
     }
@@ -224,6 +225,19 @@ void RailBox::setLamp(int r, int l, bool active)
     else
         css += "background:#23262B;color:#4A4F57;";
     row.lamp[l]->setStyleSheet(css);
+}
+
+QString RailBox::summary() const
+{
+    QStringList out;
+    out << QStringList{tr("Rail"), tr("PSU side"), tr("PC side"), tr("Current")}.join('\t');
+    for (int r = 0; r < AOP_RAIL_COUNT; r++) {
+        const Row &row = rows_[r];
+        out << QStringList{row.name ? row.name->text() : QString(railName(r)), row.psu ? row.psu->text() : QString(),
+                           row.pc ? row.pc->text() : QString(), row.amps ? row.amps->text() : QString()}.join('\t');
+    }
+    if (isa_) out << tr("No sense board: rails from the ISA card");
+    return out.join('\n') + '\n';
 }
 
 void RailBox::refresh()

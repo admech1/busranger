@@ -2,5 +2,8 @@
     <qresource prefix="/">
         <file>isadebug.png</file>
         <file>tick.png</file>
+        <file>cardbios/first.png</file>
+        <file>cardbios/video.png</file>
+        <file>cardbios/font16.bin</file>
     </qresource>
 </RCC>

@@ -1,4 +1,5 @@
 #include "hddserver.h"
+#include "folderdisk.h"
 #include <QDateTime>
 #include <QFileInfo>
 #include <QSettings>
@@ -64,7 +65,7 @@ void HddServer::setLink(Link *l)
     link_ = l;
     st_ = {};
     seen_ = nowMs();
-    asked_ = haveCfg_ = false;
+    asked_ = haveCfg_ = got_ = false;
     error_.clear();
     if (l) { setState(Off); poll_.start(); l->send(AOP_NODE_ISA, AOP_HDD_MOUNT); } else { poll_.stop(); setState(NoLink); }
     emit changed();
@@ -89,7 +90,7 @@ bool HddServer::open(const QString &file, QString *err)
     f_.close();
     name_ = file; sectors_ = n; cyls_ = c; heads_ = h; spt_ = s;
     taken_ = false;
-    ro_ = !file.isEmpty() && !QFileInfo(file).isWritable();
+    ro_ = !file.isEmpty() && (!QFileInfo(file).isWritable() || (FolderDisk::isCopy(file) && !QFileInfo::exists(file + ".list")));    // without its list nobody could tell the PC's files apart
     if (!file.isEmpty() && !openFile(err)) { name_.clear(); if (state_ == On || state_ == Armed) mount(false); emit changed(); return false; }
     QSettings().setValue("hdd/last", file);
     if (state_ == On || state_ == Armed) mount(!file.isEmpty());
@@ -201,10 +202,24 @@ void HddServer::onFrame(const Frame &f)
         emit changed();
     } else if (f.hdr.type == AOP_HDD_STATUS && n >= int(sizeof st_)) {
         std::memcpy(&st_, p, sizeof st_);
+        got_ = true;
         seen_ = nowMs();
         if (state_ == NoAnswer) setState(Off);
         if (st_.err == AOP_HE_BAD) error_ = tr("the card can't use an image of this size");
         else if (st_.err == AOP_HE_IN_USE) error_ = tr("the test PC is still using another image");
+        // The PC already uses the other copy of the same folder: serve that one, the newer one comes later.
+        // used_ stays as it is: right after a reset this can be the card's last word about the PC before it
+        if (st_.in_use && (st_.disk.flags & AOP_HF_PRESENT) && FolderDisk::isCopy(name_) && st_.disk.id != ident())
+            for (const QString &c : FolderDisk::copies()) {
+                uint32_t s = 0; int cy, h, t;
+                if (c == name_ || !sizeOf(c, &s, &cy, &h, &t)) continue;
+                const QString was = name_;
+                const uint32_t ws = sectors_;
+                name_ = c; sectors_ = s;
+                if (ident() == st_.disk.id && openFile(nullptr)) { cyls_ = cy; heads_ = h; spt_ = t; error_.clear(); QSettings().setValue("hdd/last", c); }
+                else { name_ = was; sectors_ = ws; openFile(nullptr); }
+                break;
+            }
         // The app was closed while the PC had the disk: go on with the same image
         const QString last = QSettings().value("hdd/last").toString();
         if ((st_.disk.flags & AOP_HF_PRESENT) && name_.isEmpty() && !last.isEmpty() && QFileInfo::exists(last)) {
@@ -216,7 +231,7 @@ void HddServer::onFrame(const Frame &f)
                     ro_ = st_.disk.flags & AOP_HF_READONLY;
                     behind_ = st_.disk.flags & AOP_HF_BEHIND;
                     QString err;
-                    if (openFile(&err)) emit note(tr("Going on with the hard disk %1").arg(QFileInfo(last).fileName()));
+                    if (openFile(&err)) emit note(tr("Going on with the hard disk %1").arg(FolderDisk::name(last)));
                     else { emit note(err); name_.clear(); }
                 } else name_.clear();
             }
@@ -225,20 +240,25 @@ void HddServer::onFrame(const Frame &f)
         emit changed();
     } else if (f.hdr.type == AOP_RESET_EDGE) {
         used_ = false;                                // the PC starts again and reads everything afresh
+        st_.in_use = 0;                               // the next status says if the card sees it differently
+        emit changed();
     } else if (f.hdr.type == AOP_HDD_READ && n >= int(sizeof(aop_hdd_read_t))) {
         aop_hdd_read_t r;
         std::memcpy(&r, p, sizeof r);
         used_ = true;
+        int bad = 0;
         for (uint32_t i = 0; i < std::min<uint32_t>(r.count, 64); i++) {
             char b[sizeof(aop_hdd_data_t) + 512] = {};
             aop_hdd_data_t h{};
             h.lba = r.lba + i;
             const bool ok = f_.isOpen() && mine() && h.lba < sectors_ && f_.seek(qint64(h.lba) * 512) && f_.read(b + sizeof h, 512) == 512;
             h.status = ok ? 0 : 1;
+            bad += !ok;
             std::memcpy(b, &h, sizeof h);
             link_->send(AOP_NODE_ISA, AOP_HDD_DATA, b, sizeof b);
         }
         emit activity(false);
+        emit sectors(false, r.lba, int(std::min<uint32_t>(r.count, 64)), bad);
     } else if (f.hdr.type == AOP_HDD_WRITE && n >= int(sizeof(aop_hdd_data_t))) {
         aop_hdd_data_t h;
         std::memcpy(&h, p, sizeof h);
@@ -252,5 +272,6 @@ void HddServer::onFrame(const Frame &f)
         dirty_ = true;
         if (!quiet_.isActive()) quiet_.start();
         emit activity(true);
+        emit sectors(true, h.lba, 1, !ok);
     }
 }

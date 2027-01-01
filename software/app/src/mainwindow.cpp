@@ -1,10 +1,20 @@
 #include "mainwindow.h"
+#include "adaptors.h"
 #include <cstdio>
+#include "aibridge.h"
 #include "analyzer.h"
+#include "diskactivity.h"
+#include "floppylines.h"
+#include "folderdisk.h"
+#include "keylayout.h"
+#include "floppyrec.h"
 #include "biostools.h"
 #include "cardpanels.h"
+#include "netpanel.h"
 #include "slotcom.h"
 #include "mousecapture.h"
+#include "cardmenu.h"
+#include "docspanel.h"
 #include "boardtest.h"
 #include "postlib.h"
 #include "snooppanel.h"
@@ -16,18 +26,26 @@
 #include "fwupdate.h"
 #include "serialpanel.h"
 #include "capturepanel.h"
+#include "faultpanel.h"
 #include "screenpanel.h"
 #include "testloop.h"
 #include "workspace.h"
 #include "lamp.h"
 #include "diskserver.h"
 #include "diskpanels.h"
+#include "softlib.h"
+#include "sidpanel.h"
+#include "sidcompare.h"
 #include "logicview.h"
 #include "railbox.h"
 #include "simulator.h"
 #include "stripchart.h"
 
+#include <QProcess>
+#include <QActionGroup>
 #include <QApplication>
+#include <QClipboard>
+#include <QTextCursor>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -75,12 +93,12 @@
 
 namespace {
 QHash<uint32_t, uint64_t> g_marks;   // sense sync marks by pulse index
-const char *kStateName[] = {"PC OFF", "CARD FEED", "RAMPING RAILS", "PG HOLD - PC IN RESET", "RUNNING",
-                            "TRIPPED", "POWER CYCLE WAIT", "MANUAL RAILS", "RAIL SEQUENCE", "PSU LOAD TEST"};
-const char *kTripCause[] = {"?", "COMP over-voltage", "COMP over-current", "ADC over-voltage", "ADC under-voltage",
-                            "ADC over-current", "E-OFF switch", "Host E-STOP", "Crowbar fired", "Partial-rail time limit",
-                            "Over-temperature", "Backfeed", "Host link lost", "Sequence stopped"};
-const char *kTempName[2] = {"+5 V AREA", "+12 V AREA"}, *kTempNameA[2] = {"FET", "SHUNT"};   // rev 15, Rev A
+const char *kStateName[] = {QT_TRANSLATE_NOOP("MainWindow", "PC OFF"), QT_TRANSLATE_NOOP("MainWindow", "CARD FEED"), QT_TRANSLATE_NOOP("MainWindow", "RAMPING RAILS"), QT_TRANSLATE_NOOP("MainWindow", "PG HOLD - PC IN RESET"), QT_TRANSLATE_NOOP("MainWindow", "RUNNING"),
+                            QT_TRANSLATE_NOOP("MainWindow", "TRIPPED"), QT_TRANSLATE_NOOP("MainWindow", "POWER CYCLE WAIT"), QT_TRANSLATE_NOOP("MainWindow", "MANUAL RAILS"), QT_TRANSLATE_NOOP("MainWindow", "RAIL SEQUENCE"), QT_TRANSLATE_NOOP("MainWindow", "PSU LOAD TEST")};
+const char *kTripCause[] = {"?", QT_TRANSLATE_NOOP("MainWindow", "COMP over-voltage"), QT_TRANSLATE_NOOP("MainWindow", "COMP over-current"), QT_TRANSLATE_NOOP("MainWindow", "ADC over-voltage"), QT_TRANSLATE_NOOP("MainWindow", "ADC under-voltage"),
+                            QT_TRANSLATE_NOOP("MainWindow", "ADC over-current"), QT_TRANSLATE_NOOP("MainWindow", "E-OFF switch"), QT_TRANSLATE_NOOP("MainWindow", "Host E-STOP"), QT_TRANSLATE_NOOP("MainWindow", "Crowbar fired"), QT_TRANSLATE_NOOP("MainWindow", "Partial-rail time limit"),
+                            QT_TRANSLATE_NOOP("MainWindow", "Over-temperature"), QT_TRANSLATE_NOOP("MainWindow", "Backfeed"), QT_TRANSLATE_NOOP("MainWindow", "Host link lost"), QT_TRANSLATE_NOOP("MainWindow", "Sequence stopped")};
+const char *kTempName[2] = {QT_TRANSLATE_NOOP("MainWindow", "+5 V AREA"), QT_TRANSLATE_NOOP("MainWindow", "+12 V AREA")}, *kTempNameA[2] = {QT_TRANSLATE_NOOP("MainWindow", "FET"), QT_TRANSLATE_NOOP("MainWindow", "SHUNT")};   // rev 15, Rev A
 const char *kSwitchable[4] = {"+12 V", "+5 V", "+3.3 V", "-12 / -5 V"};
 
 template <typename T> bool take(const Frame &f, T &out)
@@ -181,12 +199,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
                 << quick(tr("PC off"), tr("Switch the test PC off through the sense board"), [this] { sendPower(AOP_PWR_OFF); });
     quickIsa_ = quick(tr("Power button"), tr("A short press of the test PC's own power button"), [this] { pressPowerButton(200); });
     quickIsa_->setVisible(false);
-    quick(tr("Reset"), tr("Reset the test PC"), [this] { warmReset(); });
+    quickReset_ = quick(tr("Reset"), tr("Reset the test PC"), [this] { warmReset(); });
     quick(tr("E-STOP (Esc)"), tr("Cut the test PC's power at once (needs the sense board)"), [this] { estop(); }, "estopSmall");
 
     // ---- the features
     analyzer_ = new LogicAnalyzer(this);
     capture_ = new CapturePanel(this);
+    faults_ = new FaultPanel;
+    auto *sidBox = new SidBox;
+    sid_ = sidBox->panel();
+    connect(sid_, &SidPanel::estopWanted, this, &MainWindow::estop);
     screen_ = new ScreenPanel(this);
     boardTest_ = new BoardTest(this);
     ws_ = new Workspace;
@@ -201,10 +223,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(vbios_, &VideoBios::note, this, [this](const QString &t) { log("BIOS", t); });
     conn_ = new ConnPanel(devices_);
     net_ = new NetPanel;
-    connect(net_, &NetPanel::addressChanged, screen_, &ScreenPanel::newAddress);
+    connect(net_->box(), &NetSetup::addressChanged, screen_, &ScreenPanel::newAddress);
     mouse_ = new MouseCapture(this);
     input_ = new InputPanel(mouse_);
     startUp_ = new StartUp;
+    menu_ = new CardMenu;
+    connect(menu_, &CardMenu::note, this, [this](const QString &t) { log("CARD", t); });
+    connect(menu_, &CardMenu::restartWanted, this, [this] { warmReset(); });
+    connect(menu_, &CardMenu::videoWanted, this, [this] { ws_->show("vbios"); });
     connect(mouse_, &MouseCapture::changed, this, [this] { screen_->setMouse(mouse_->running()); });
     connect(screen_, &ScreenPanel::mouseMoved, mouse_, &MouseCapture::move);
     connect(screen_, &ScreenPanel::mouseButtons, mouse_, &MouseCapture::buttons);
@@ -227,16 +253,83 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     ws_->add("input", tr("Keyboard and mouse"), tr("This computer's keyboard and mouse on the test PC"), input_);
     ws_->add("floppy", tr("Floppy disks"), tr("Drives A and B for the test PC, and making and opening floppy images"), floppy_);
     ws_->add("hdd", tr("Hard disk"), tr("A hard disk for the test PC, and making and opening hard disk images"), hdd_);
+    diskAct_ = new DiskActivity(disks_, hddSrv_);
+    ws_->add("diskact", tr("Disk activity"), tr("Lights and numbers for drives A and B and the hard disk"), diskAct_);
+    auto *lib = new SoftLib(floppy_, hdd_);
+    ws_->add("library", tr("Test software"), tr("DOS programs, drivers and disk images for testing, onto the card's floppy or hard disk"), lib);
+    connect(lib, &SoftLib::given, this, [this](bool hard) { ws_->show(hard ? "hdd" : "floppy"); });
     ws_->add("vbios", tr("Video BIOS"), tr("Pick the video BIOS the card uses as a graphics card"), vbios_);
     ws_->add("sound", tr("Sound"), tr("The card as a sound card"), soundPanel());
     ws_->add("startup", tr("Start-up"), tr("What the card does by itself when the test PC is switched on"), startUp_);
+    ws_->add("cardmenu", tr("Card BIOS menu"), tr("The settings of the card's own menu, which X opens when the test PC starts"), menu_);
     ws_->addGroup(tr("CHECK THE PC"));
     ws_->add("post", tr("POST codes"), tr("Start-up codes with their meanings, and the detected BIOS"), post);
     ws_->add("power", tr("Power"), tr("Power control, single rails, temperatures"), power);
     ws_->add("rails", tr("Voltages"), tr("Voltages and currents with their limits"), rails);
     ws_->add("bus", tr("Bus activity"), tr("Clock, reads and writes, interrupts and DMA"), bus_);
+    ws_->add("faults", tr("Find bus faults"), tr("Which bus line is held low or high, which two touch, and what else is wrong with a dead motherboard"), faults_);
     ws_->add("serial", tr("Serial ports"), tr("What the test PC writes to its serial ports, and the card as a serial port in both directions"), serial);
-    ws_->add("events", tr("Events"), tr("Everything that happened, with the time"), events_, false);
+    {
+        auto *evWrap = new QWidget;
+        auto *evLay = new QVBoxLayout(evWrap);
+        evLay->setContentsMargins(6, 6, 6, 6);
+        evLay->setSpacing(4);
+        auto *evBar = new QHBoxLayout;
+        auto *evFind = new QLineEdit;
+        evFind->setPlaceholderText(tr("Find in events..."));
+        evFind->setClearButtonEnabled(true);
+        auto *evNext = new QPushButton(tr("Find next"));
+        auto *evCopy = new QPushButton(tr("Copy"));
+        auto *evExp = new QPushButton(tr("Export..."));
+        auto *evClr = new QPushButton(tr("Clear"));
+        const auto doFind = [this, evFind] {
+            const QString q = evFind->text();
+            if (q.isEmpty()) return;
+            if (!events_->find(q)) {
+                events_->moveCursor(QTextCursor::Start);
+                if (!events_->find(q)) statusBar()->showMessage(tr("Not found in events: %1").arg(q), 3000);
+            }
+        };
+        connect(evFind, &QLineEdit::returnPressed, this, doFind);
+        connect(evNext, &QPushButton::clicked, this, doFind);
+        connect(evCopy, &QPushButton::clicked, this, [this] {
+            QApplication::clipboard()->setText(events_->toPlainText());
+            statusBar()->showMessage(tr("Events copied to clipboard"), 3000);
+        });
+        connect(evExp, &QPushButton::clicked, this, &MainWindow::exportEvents);
+        connect(evClr, &QPushButton::clicked, this, [this] { events_->clear(); eventLines_.clear(); statusBar()->showMessage(tr("Events cleared"), 3000); });
+        evBar->addWidget(evFind, 1);
+        for (auto *b : {evNext, evCopy, evExp, evClr}) evBar->addWidget(b);
+        evLay->addLayout(evBar);
+        {   // quick filters: one toggle per kind of event that the app logs
+            auto *flt = new QHBoxLayout;
+            flt->setSpacing(4);
+            auto *lbl = new QLabel(tr("Show:"));
+            lbl->setObjectName("muted");
+            flt->addWidget(lbl);
+            const QList<QPair<QString, QString>> kinds{{"ALARM", tr("Alarms and trips")}, {"CMD", tr("Commands sent to the card")},
+                {"LINK", tr("Connection messages")}, {"BIOS", tr("BIOS tools and card BIOS")}, {"SERIAL", tr("Serial port messages")},
+                {"OTHER", tr("Everything else (app, state, disks, timing, ...)")}};
+            for (const auto &k : kinds) {
+                auto *t = new QToolButton;
+                t->setText(k.first);
+                t->setObjectName("eventFilter");
+                t->setCheckable(true);
+                t->setFocusPolicy(Qt::NoFocus);
+                t->setToolTip(k.second);
+                const QString key = "events/show/" + k.first;
+                t->setChecked(QSettings().value(key, true).toBool());
+                connect(t, &QToolButton::toggled, this, [this, key](bool on) { QSettings().setValue(key, on); applyEventFilter(); });
+                eventFilter_[k.first] = t;
+                flt->addWidget(t);
+            }
+            flt->addStretch(1);
+            evLay->addLayout(flt);
+        }
+        evLay->addLayout(evBar);
+        evLay->addWidget(events_, 1);
+        ws_->add("events", tr("Events"), tr("Everything that happened, with the time"), evWrap, false);
+    }
     ws_->addGroup(tr("RECORD SIGNALS"));
     ws_->add("logic", tr("Logic analyser"), tr("Bus signals over time, and the cycles they make"), analyzer_);
     ws_->add("capture", tr("Fast capture"), tr("Every bus cycle over USB 2.0 or Ethernet"), capture_);
@@ -244,28 +337,46 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     ws_->add("graphs", tr("Voltage graphs"), tr("Voltages and currents over time"), graphs_, false);
     ws_->add("ripple", tr("Ripple"), tr("Ripple and supply load test"), ripple_);
     ws_->add("timing", tr("Power-up timing"), tr("How fast each rail came up"), timingTable_, false);
-    ws_->add("fdebug", tr("Floppy debug"), tr("Every sector the test PC asked for, and where the heads are"), floppyDebug_);
+    ws_->add("fdebug", tr("Floppy debug"), tr("Every line of the floppy cable, a real drive by hand, and every sector the test PC asked for"), floppyDebug_);
     ws_->addGroup(tr("CONNECTIONS"));
     ws_->add("devices", tr("Connections"), tr("USB, Ethernet, wireless and sense board: what is there and which software it runs"), conn_);
-    ws_->add("net", tr("Network"), tr("The card's network address"), net_);
+    ws_->add("net", tr("Network"), tr("The card's address on Ethernet and Wi-Fi, with a set-up box"), net_);
     ws_->add("radio", tr("Wi-Fi and wireless keys"), tr("The ESP32 on the card and the keyboard module"), radio_);
+    ai_ = new AiBridge(this);
+    ws_->add("ai", tr("AI assistants"), tr("Let Claude, Grok or another AI read the card and control the test PC, within your limits"), ai_->panel());
     ws_->addGroup(tr("BIOS AND ROM"));
     ws_->add("bios", tr("BIOS tools"), tr("Read out, compare and check BIOSes"), bios_);
     ws_->add("snoop", tr("Snoop"), tr("CMOS, ROM, printer port and keyboard controller, as the test PC uses them"), snoop_);
     ws_->add("romemu", tr("Stand-in BIOS"), tr("The card stands in for the BIOS chip through the ROM cable"), romEmu_);
+    ws_->addGroup(tr("CHIP TESTERS"));
+    ws_->add("sid", tr("SID tester"), tr("Tests C64 sound chips, 6581 and 8580, in the tester board. Mind the voltage"), sidBox);
     ws_->addGroup(tr("WORKSHOP"), true);
     ws_->add("loop", tr("Test loop"), tr("Repeat a test script and count passes and failures"), testLoop());
     ws_->add("board", tr("Board test"), tr("Tests of our own boards"), boardTest_);
     ws_->add("machines", tr("Machines"), tr("Your test PCs and their stored runs"), machines_);
+    docs_ = new DocsPanel;
+    ws_->add("docs", tr("Documentation"), tr("Schematics, PCB layout, block diagram and other documents about the card"), docs_);
     ws_->setNotYet("sound", tr("This is where the sound card will be."));
     ws_->addPreset(tr("Use the PC"), {"screen", "floppy", "post"});
     ws_->addPreset(tr("Find a fault"), {"post", "rails", "screen", "events"});
     ws_->addPreset(tr("Power and voltages"), {"power", "rails", "graphs"});
-    ws_->addPreset(tr("Disks and files"), {"floppy", "hdd"});
+    ws_->addPreset(tr("Disks and files"), {"floppy", "hdd", "diskact"});
     ws_->addPreset(tr("Bus detective"), {"logic", "bus", "trig"});
-    ws_->addPreset(tr("BIOS work"), {"bios", "romemu", "vbios"});
+    ws_->addPreset(tr("BIOS work"), {"cardmenu", "vbios", "bios", "romemu"});
     ws_->addPreset(tr("Connections"), {"devices", "net", "radio"});
     setCentralWidget(ws_);
+    {   // the card's address, always there and short; a click opens the set-up box
+        auto *b = new QPushButton(net_->box()->line());
+        b->setObjectName("netLine");
+        b->setFlat(true);
+        b->setMinimumWidth(80);                             // the window may be made narrower than the line
+        b->setStyleSheet("QPushButton#netLine { text-align: left; }");
+        const QString tip = tr("Set up Ethernet, Wi-Fi and Bluetooth");
+        b->setToolTip(net_->box()->line() + "\n" + tip);
+        connect(b, &QPushButton::clicked, net_, [this] { net_->open(); });
+        connect(net_, &NetPanel::shortLine, b, [b, tip](const QString &t, bool) { b->setText(t); b->setToolTip(t + "\n" + tip); });
+        statusBar()->addPermanentWidget(b);
+    }
     {   // lights in the bottom line, whatever is open
         const auto light = [this](const QString &t, const QString &help) {
             auto *l = new Lamp(t);
@@ -277,11 +388,20 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         lampDisk_[0] = light("A:", tr("Floppy drive A: green = read, red = written"));
         lampDisk_[1] = light("B:", tr("Floppy drive B: green = read, red = written"));
         lampHdd_ = light(tr("Hard disk"), tr("The hard disk image: green = read, red = written"));
+        Lamp *const three[] = {lampDisk_[0], lampDisk_[1], lampHdd_};
+        for (int i = 0; i < DiskActivity::DRIVES; i++) {                       // hover for the numbers, click for all of them
+            Lamp *l = three[i];
+            const QString help = l->toolTip();
+            const auto tip = [this, l, help, i] { l->setToolTip(diskAct_->numbers(i) + "\n" + help); };
+            connect(diskAct_, &DiskActivity::numbersChanged, l, [tip, i](int n) { if (n == i) tip(); });
+            tip();
+            l->setClick([this] { ws_->show("diskact"); });
+        }
     }
     connect(disks_, &DiskServer::activity, this, [this](int unit, bool write) { lampDisk_[unit & 1]->flash(write ? QColor(0xFF, 0x60, 0x60) : QColor(0x4C, 0xC3, 0x6A)); });
     connect(hddSrv_, &HddServer::activity, this, [this](bool write) { lampHdd_->flash(write ? QColor(0xFF, 0x60, 0x60) : QColor(0x4C, 0xC3, 0x6A)); });
     connect(screen_, &ScreenPanel::keyboardTaken, this, [this](bool on) { lampKeys_->hold(on); });
-    connect(screen_, &QWidget::windowTitleChanged, this, [this](const QString &t) { ws_->panel("screen")->setBadge(t.startsWith("SIMULATED") ? tr("SIMULATED") : QString()); });
+    connect(screen_, &QWidget::windowTitleChanged, this, [this](const QString &t) { ws_->panel("screen")->setBadge(t.startsWith(tr("SIMULATED")) ? tr("SIMULATED") : QString()); });
     connect(screen_, &ScreenPanel::fullScreenWanted, this, &MainWindow::fullScreen);
     auto *f11 = new QShortcut(QKeySequence(Qt::Key_F11), this);
     f11->setContext(Qt::ApplicationShortcut);
@@ -292,12 +412,36 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(radio_, &RadioPanel::keyboardState, screen_, &ScreenPanel::setKeyboardState);
     connect(radio_, &RadioPanel::keyboardState, input_, &InputPanel::setKeyboard);
     connect(screen_, &ScreenPanel::keyboardTaken, input_, &InputPanel::setTaken);
-    connect(input_, &InputPanel::typeWanted, this, [this] { ws_->show("screen"); screen_->takeKeyboard(); });
+    connect(input_, &InputPanel::typeWanted, this, [this] { AdaptorBox::first(this, AdaptorBox::Keyboard, [this] { ws_->show("screen"); screen_->takeKeyboard(); }); });
+    connect(ws_, &Workspace::asked, this, [this](const QString &id) { if (id == "input") AdaptorBox::first(this, AdaptorBox::Keyboard); });
     connect(conn_, &ConnPanel::updateWanted, this, &MainWindow::updateFirmware);
     analyzer_->setMirror(busLanes_);
+    analyzer_->before = [this] { if (capture_->running()) capture_->stop(); if (faults_->running()) faults_->stop(tr("Stopped: another recording was started.")); };
+    capture_->before = [this] { if (analyzer_->running()) analyzer_->stop(); if (faults_->running()) faults_->stop(tr("Stopped: another recording was started.")); };
+    faults_->before = [this] { if (analyzer_->running()) analyzer_->stop(); if (capture_->running()) capture_->stop(); };
+    faults_->restartPc = [this] { warmReset(); };
+    connect(floppyDebug_->recorder(), &FloppyRec::busWanted, this, [this] {   // the same moment on the ISA bus
+        QStringList pins{"IOR", "IOW", "AEN", "TRIG_OUT", "DRQ2", "DACK2", "TC", "IRQ6"};
+        for (int i = 0; i < 10; i++) pins << QString("SA%1").arg(i);
+        for (int i = 0; i < 8; i++) pins << QString("SD%1").arg(i);
+        analyzer_->select(pins, "TRIG_OUT", AOP_TRIG_RISING, AOP_CAP_TRIGGERED, 5000);
+        analyzer_->run();
+    });
+    connect(analyzer_, &LogicAnalyzer::triggerPanelWanted, this, [this] { ws_->show("trig"); });
     buildMenus();
-    connect(rate_, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this] { railBox_->setRate(rate_->currentData().toInt()); });
+    {
+        QSettings st;
+        const int savedRate = st.value("ui/railRate", 2).toInt();
+        if (const int idx = rate_->findData(savedRate); idx >= 0) rate_->setCurrentIndex(idx);
+        railBox_->setRate(rate_->currentData().toInt());
+        alarmSound_->setChecked(st.value("ui/alarmSound", true).toBool());
+    }
+    connect(rate_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+        const int hz = rate_->currentData().toInt();
+        railBox_->setRate(hz);
+        QSettings().setValue("ui/railRate", hz);
+    });
+    connect(alarmSound_, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("ui/alarmSound", on); });
 
     auto *esc = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     esc->setContext(Qt::ApplicationShortcut);
@@ -345,7 +489,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         const QString sq = QSettings().value(QString("seq/machine/%1").arg(machine_->currentData().toInt())).toString();
         if (!sq.isEmpty() && seqCombo_->findText(sq) >= 0) seqCombo_->setCurrentIndex(seqCombo_->findText(sq));
     });
+    for (const auto &p : QSerialPortInfo::availablePorts())
+        if (p.vendorIdentifier() == AOP_USB_VID && (p.productIdentifier() == AOP_USB_PID_ISA || p.productIdentifier() == AOP_USB_PID_APP)) cardSeen_ = true;
+    portTimer_.setInterval(2000);
+    connect(&portTimer_, &QTimer::timeout, this, &MainWindow::watchPorts);
+    portTimer_.start();
     updateArm();
+    updateConnectionUi();
     loadLimits();
     statusBar()->showMessage(tr("Not connected. Pick 'Simulated rig' to try the app without hardware.   Esc = E-STOP"));
     const QSize room = screen()->availableGeometry().size() - QSize(16, 48);   // window frame
@@ -357,6 +507,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 
 void MainWindow::autoStart()
 {
+    ai_->startIfWanted();
     QSettings s;
     if (s.value("start/disks", true).toBool()) {
         for (int u = 0; u < 2; u++) {
@@ -364,7 +515,8 @@ void MainWindow::autoStart()
             if (disks_->file(u).isEmpty() && QFileInfo::exists(f)) disks_->insert(u, f, nullptr);
         }
         const QString h = s.value("hdd/last").toString();
-        if (hddSrv_->file().isEmpty() && QFileInfo::exists(h)) hddSrv_->open(h, nullptr);
+        hdd_->folder()->resume();
+        if (hddSrv_->file().isEmpty() && QFileInfo::exists(h) && !FolderDisk::isCopy(h)) hddSrv_->open(h, nullptr);
     }
     if (link_ || !s.value("start/connect", true).toBool()) return;
     for (const auto &p : QSerialPortInfo::availablePorts()) {        // the card itself, not some other serial port
@@ -377,6 +529,26 @@ void MainWindow::autoStart()
 MainWindow::~MainWindow()
 {
     disconnectSource();
+}
+
+void MainWindow::chooseLanguage(const QString &code)
+{
+    if (QSettings().value("ui/language", "en").toString() == code) return;
+    QSettings().setValue("ui/language", code);
+    const bool de = code == "de";
+    if (de != (kl::mine() == kl::German)) {               // never changed without asking; in the language just chosen
+        QMessageBox q(QMessageBox::Question, "BUSRANGER", de ? QString::fromUtf8("Hat dieser Computer eine deutsche Tastatur (QWERTZ)?\n\nDann bekommt der Test-PC die Zeichen, die auf den Tasten stehen. Das BIOS und DOS ohne KEYB GR halten jede Tastatur für eine amerikanische. Umstellen geht jederzeit unter „Tastatur und Maus“.")
+                                                             : QString("Is this computer's keyboard a US one (QWERTY) from now on?\n\nYou can change it any time under Keyboard and mouse."), QMessageBox::NoButton, this);
+        auto *yes = q.addButton(de ? "Ja, QWERTZ" : "Yes, QWERTY", QMessageBox::YesRole);
+        q.addButton(de ? "Nein, so lassen" : "No, leave it", QMessageBox::NoRole);
+        q.exec();
+        if (q.clickedButton() == yes) { kl::set(de ? kl::German : kl::US, kl::testPc()); input_->showLayout(); }
+    }
+    QMessageBox q(QMessageBox::Information, "BUSRANGER", de ? QString::fromUtf8("Deutsch erscheint nach einem Neustart des Programms.") : QString("English appears after the app has started again."), QMessageBox::NoButton, this);
+    auto *again = q.addButton(de ? "Jetzt neu starten" : "Restart now", QMessageBox::AcceptRole);
+    q.addButton(de ? QString::fromUtf8("Später") : QString("Later"), QMessageBox::RejectRole);
+    q.exec();
+    if (q.clickedButton() == again && close()) QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
 }
 
 void MainWindow::closeEvent(QCloseEvent *e)
@@ -526,7 +698,7 @@ QWidget *MainWindow::buildPowerPanel()
     auto *th = new QHBoxLayout;
     const char *const *tn = kTempName;
     for (int i = 0; i < 2; i++) {
-        tempLbl_[i] = new QLabel(QString("%1  -").arg(tn[i]));
+        tempLbl_[i] = new QLabel(QString("%1  -").arg(tr(tn[i])));
         tempLbl_[i]->setAlignment(Qt::AlignCenter);
         tempLbl_[i]->setMinimumHeight(34);
         th->addWidget(tempLbl_[i]);
@@ -742,7 +914,6 @@ QWidget *MainWindow::buildCentre()
     connect(radio_, &RadioPanel::chip, this, [this](const QString &t, const char *state) { setChip(chipWifi_, t, state); });
     events_ = new QPlainTextEdit;
     events_->setReadOnly(true);
-    events_->setMaximumBlockCount(20000);
     machines_ = buildMachinesTab();
     devices_ = buildLinksTab();
     return railBox_;
@@ -794,10 +965,10 @@ QWidget *MainWindow::buildBusTab()
 {
     auto *w = new QWidget;
     auto *g = new QGridLayout(w);
-    const char *names[12] = {"Bus CLK", "OSC", "I/O reads /s", "I/O writes /s", "Mem reads /s", "Mem writes /s",
-                             "Refresh /s", "DMA cycles /s", "IOCHRDY waits /s", "RESET", "OSC present", "CLK present"};
+    const char *names[12] = {QT_TR_NOOP("Bus CLK"), QT_TR_NOOP("OSC"), QT_TR_NOOP("I/O reads /s"), QT_TR_NOOP("I/O writes /s"), QT_TR_NOOP("Mem reads /s"), QT_TR_NOOP("Mem writes /s"),
+                             QT_TR_NOOP("Refresh /s"), QT_TR_NOOP("DMA cycles /s"), QT_TR_NOOP("IOCHRDY waits /s"), QT_TR_NOOP("RESET"), QT_TR_NOOP("OSC present"), QT_TR_NOOP("CLK present")};
     for (int i = 0; i < 12; i++) {
-        g->addWidget(new QLabel(QString(names[i]) + ":"), i % 6, (i / 6) * 2);
+        g->addWidget(new QLabel(tr(names[i]) + ":"), i % 6, (i / 6) * 2);
         vit_[i] = new QLabel("-");
         vit_[i]->setObjectName("vital");
         g->addWidget(vit_[i], i % 6, (i / 6) * 2 + 1);
@@ -904,17 +1075,33 @@ void MainWindow::buildMenus()
     file->addAction(tr("POST code library..."), this, &MainWindow::showPostLibrary);
     file->addAction(tr("Load single POST decode table..."), this, &MainWindow::loadDecodeTable);
     file->addAction(tr("Load beep code table..."), this, &MainWindow::loadBeepTable);
-    file->addAction(tr("Export POST log..."), this, &MainWindow::exportPostLog);
-    file->addAction(tr("Export events..."), this, [this] {
-        QString fn = QFileDialog::getSaveFileName(this, tr("Export events"), "events.txt", "Text (*.txt)");
-        if (fn.isEmpty()) return;
-        QFile f(fn);
-        if (f.open(QIODevice::WriteOnly | QIODevice::Text)) f.write(events_->toPlainText().toUtf8());
-    });
+    file->addAction(tr("Connect / Disconnect"), QKeySequence("Ctrl+Shift+C"), this, [this] { connectBtn_->click(); });
+    file->addAction(tr("Refresh ports"), QKeySequence("Ctrl+Shift+R"), this, &MainWindow::refreshSources);
+    file->addAction(tr("Filter panels"), QKeySequence("Ctrl+F"), this, [this] { ws_->focusFilter(); });
+    file->addSeparator();
+    file->addAction(tr("Export POST log..."), QKeySequence("Ctrl+Shift+L"), this, &MainWindow::exportPostLog);
+    file->addAction(tr("Export events..."), QKeySequence("Ctrl+Shift+E"), this, &MainWindow::exportEvents);
+    file->addAction(tr("Save diagnostic bundle..."), QKeySequence("Ctrl+Shift+B"), this, &MainWindow::saveDiagnosticBundle);
     file->addSeparator();
     file->addAction(tr("Firmware update..."), this, &MainWindow::updateFirmware);   // R1
     file->addSeparator();
-    file->addAction(tr("Quit"), qApp, &QApplication::quit);
+    file->addAction(tr("Quit"), QKeySequence("Ctrl+Q"), qApp, &QApplication::quit);
+
+    auto *view = menuBar()->addMenu(tr("&View"));
+    auto *themeGroup = new QActionGroup(view);
+    const QString themeNow = qEnvironmentVariable("ATXOVP_THEME", QSettings().value("ui/theme", "dark").toString());
+    for (const char *t : {"dark", "light"}) {
+        const QString id = t;
+        auto *a = view->addAction(id == "light" ? tr("Light theme") : tr("Dark theme"));
+        a->setActionGroup(themeGroup);
+        a->setCheckable(true);
+        a->setChecked(themeNow == id);
+        connect(a, &QAction::triggered, this, [this, id] {
+            if (qEnvironmentVariableIsSet("ATXOVP_THEME")) return;
+            QSettings().setValue("ui/theme", id);
+            QMessageBox::information(this, tr("Theme"), tr("The new theme appears after the app has started again."));
+        });
+    }
 
     auto *settings = menuBar()->addMenu(tr("S&ettings"));
     settings->addAction(tr("Colour / alarm thresholds..."), this, &MainWindow::editLimits);
@@ -922,16 +1109,24 @@ void MainWindow::buildMenus()
     settings->addAction(tr("Sense board protection (trips, temperature, crowbar, calibration)..."), this, [this] {
         openProtection(false);
     });
+    auto *againCard = settings->addAction(tr("Connect again by itself when the card is plugged in again"));
+    againCard->setCheckable(true);
+    againCard->setChecked(QSettings().value("link/autoReconnect", false).toBool());
+    connect(againCard, &QAction::toggled, this, [](bool on) { QSettings().setValue("link/autoReconnect", on); });
     auto *right = settings->addAction(tr("List of features on the right side"));
     right->setCheckable(true);
     right->setChecked(ws_->listRight());
     connect(right, &QAction::toggled, ws_, &Workspace::setListRight);
     auto *lang = settings->addMenu(tr("Language"));
-    auto *en = lang->addAction("English");
-    en->setCheckable(true);
-    en->setChecked(true);
-    connect(en, &QAction::triggered, en, [en] { en->setChecked(true); });
-    lang->addAction(tr("Deutsch (later)"))->setEnabled(false);
+    auto *group = new QActionGroup(lang);
+    for (const char *l : {"en", "de"}) {
+        const QString code = l;
+        auto *a = lang->addAction(code == "de" ? "Deutsch" : "English");
+        a->setActionGroup(group);
+        a->setCheckable(true);
+        a->setChecked(QSettings().value("ui/language", "en").toString() == code);
+        connect(a, &QAction::triggered, this, [this, code] { chooseLanguage(code); });
+    }
     settings->addAction(tr("Put all panels back as they were at first"), this, [this] { ws_->reset(); });
 
     auto *sim = menuBar()->addMenu(tr("&Simulator"));
@@ -946,6 +1141,26 @@ void MainWindow::buildMenus()
         if (auto *s = qobject_cast<SimLink *>(link_)) s->sim()->setHangAtCode(-1);
     });
 
+    auto *fdd = sim->addMenu(tr("Floppy drive on the cable"));
+    auto *fg = new QActionGroup(fdd);
+    for (int i = 0; i < Simulator::FloppyFaults; i++) {
+        auto *a = fdd->addAction(Simulator::floppyFaultName(i));
+        a->setCheckable(true);
+        a->setChecked(!i);
+        fg->addAction(a);
+        connect(a, &QAction::triggered, this, [this, i] { if (auto *s = qobject_cast<SimLink *>(link_)) s->sim()->setFloppyFault(i); });
+    }
+
+    auto *bf = sim->addMenu(tr("Motherboard bus fault"));
+    auto *bg = new QActionGroup(bf);
+    for (int i = 0; i < FaultPanel::simFaults().size(); i++) {
+        auto *a = bf->addAction(FaultPanel::simFaults()[i].first);
+        a->setCheckable(true);
+        a->setChecked(!i);
+        bg->addAction(a);
+        connect(a, &QAction::triggered, this, [this, i] { faults_->setSimFault(i); });
+    }
+
     auto *lost = sim->addAction(tr("DS18B20 stops answering"));
     lost->setObjectName("simSensorLost");
     lost->setCheckable(true);
@@ -953,7 +1168,30 @@ void MainWindow::buildMenus()
         if (auto *s = qobject_cast<SimLink *>(link_)) s->sim()->setSensorLost(on);
     });
 
+    auto *ad = menuBar()->addMenu(tr("&Adaptors"));
+    for (int i = 0; i < AdaptorBox::COUNT; i++) {
+        if (i == AdaptorBox::Keyboard || i == AdaptorBox::Controller) ad->addSeparator();
+        ad->addAction(AdaptorBox::name(i), this, [this, i] { AdaptorBox::show(this, i); });
+    }
+    ad->addSeparator();
+    ad->addAction(tr("Show each picture again when it is needed"), this, [this] { AdaptorBox::forget(); statusBar()->showMessage(tr("Each picture comes up once more."), 4000); });
+
+    auto *docs = menuBar()->addMenu(tr("&Documentation"));
+    const auto fill = [this, docs] {
+        docs->clear();
+        const QStringList k = DocsPanel::kinds();
+        for (int i = 0; i < k.size(); i++) {
+            const int n = docs_->count(i);
+            docs->addAction(n ? QString("%1 (%2)").arg(k[i]).arg(n) : tr("%1 - not added yet").arg(k[i]), this, [this, i] { docs_->select(i); ws_->show("docs"); });
+        }
+        docs->addSeparator();
+        docs->addAction(tr("Import... (%1)").arg(DocsPanel::accepted()), this, [this] { ws_->show("docs"); if (auto *b = docs_->findChild<QPushButton *>("primary")) b->click(); });
+    };
+    fill();
+    connect(docs_, &DocsPanel::changed, docs, fill);
+
     auto *help = menuBar()->addMenu(tr("&Help"));
+    help->addAction(tr("Keyboard shortcuts"), this, &MainWindow::showShortcuts);
     help->addAction(tr("About"), this, [this] {
         QMessageBox::about(this, tr("About"),
                            tr("<b>BUSRANGER</b> %1<br>ISA POST/bus monitor; sense board optional (without it the rails come from the ISA card).<br>"
@@ -965,6 +1203,7 @@ void MainWindow::buildMenus()
 // ================================================================ connection
 void MainWindow::refreshSources()
 {
+    const QString keep = source_->count() ? source_->currentData().toString() : QSettings().value("link/lastPort").toString();
     source_->clear();
     source_->addItem(tr("Simulated rig"), QString());
     for (const auto &p : QSerialPortInfo::availablePorts()) {
@@ -972,6 +1211,48 @@ void MainWindow::refreshSources()
         if (!p.description().isEmpty()) label += " - " + p.description();
         source_->addItem(label, p.portName());
     }
+    if (!keep.isEmpty()) {
+        if (const int i = source_->findData(keep); i >= 0) source_->setCurrentIndex(i);
+    }
+}
+
+void MainWindow::updateConnectionUi()
+{
+    const bool on = link_ != nullptr;
+    for (auto *a : std::as_const(quickSense_)) a->setEnabled(on);
+    if (quickIsa_) quickIsa_->setEnabled(on);
+    if (quickReset_) quickReset_->setEnabled(on);
+}
+
+void MainWindow::exportEvents()
+{
+    const QString fn = QFileDialog::getSaveFileName(this, tr("Export events"), "events.txt", "Text (*.txt)");
+    if (fn.isEmpty()) return;
+    QFile f(fn);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, tr("Export events"), tr("Could not write %1: %2").arg(fn, f.errorString()));
+        return;
+    }
+    f.write((eventLines_.join('\n') + '\n').toUtf8());   // every event, also the ones a filter hides
+    statusBar()->showMessage(tr("Exported events to %1").arg(QFileInfo(fn).fileName()), 5000);
+}
+
+void MainWindow::showShortcuts()
+{
+    QMessageBox::information(
+        this, tr("Keyboard shortcuts"),
+        tr("<b>Global</b><br>"
+           "Esc &mdash; E-STOP (cut power / stop SID tester)<br>"
+           "F11 &mdash; Toggle full screen<br>"
+           "Right Ctrl &mdash; Release keyboard from test PC<br><br>"
+           "<b>Window</b><br>"
+           "Ctrl+Shift+C &mdash; Connect / Disconnect<br>"
+           "Ctrl+Shift+R &mdash; Refresh serial ports<br>"
+           "Ctrl+F &mdash; Filter panels in the sidebar<br>"
+           "Ctrl+Shift+L &mdash; Export POST log (CSV)<br>"
+           "Ctrl+Shift+E &mdash; Export events (TXT)<br>"
+           "Ctrl+Shift+B &mdash; Save diagnostic bundle (ZIP)<br>"
+           "Ctrl+Q &mdash; Quit"));
 }
 
 void MainWindow::connectSource()
@@ -982,26 +1263,44 @@ void MainWindow::connectSource()
         if (auto *a = findChild<QAction *>("simSensorLost")) s->sim()->setSensorLost(a->isChecked());
     connect(l, &Link::frameReceived, this, &MainWindow::onFrame);
     connect(l, &Link::status, this, [this](const QString &s) { statusBar()->showMessage(s); log("LINK", s); });
+    connect(l, &Link::connectionLost, this, [this, l](const QString &reason) {
+        if (link_ != l) return;
+        disconnectSource();
+        refreshSources();
+        const QString msg = tr("Card disconnected: %1").arg(reason);
+        log("LINK", msg);
+        statusBar()->showMessage(msg, 8000);
+    }, Qt::QueuedConnection);
     if (!l->open()) { l->deleteLater(); return; }
+    if (!port.isEmpty()) { QSettings().setValue("link/lastPort", port); cardPort_ = port; }
     link_ = l;
+    updateConnectionUi();
     analyzer_->setLink(l);
     capture_->setLink(l);
+    faults_->setLink(l);
+    sid_->setLink(l);
+    stateLbl_->setText(tr("CONNECTED"));                     // until the sense board says what the PC does
+    pcState_->setText(tr("Connected"));
     boardTest_->setLink(l);
     ripple_->setLink(l);
     snoop_->setLink(l);
     screen_->setLink(l);
     radio_->setLink(l);
     disks_->setLink(l);
+    floppyDebug_->recorder()->setLink(l);
+    floppyDebug_->lines()->setLink(l);
     hddSrv_->setLink(l);
     com_->setLink(l);
     mouse_->setLink(l);
     startUp_->setLink(l);
+    menu_->setLink(l);
     bios_->setLink(l);
     romEmu_->setLink(l);
     vbios_->setLink(l);
     conn_->setLink(l);
-    net_->setLink(l);
+    net_->box()->setLink(l);
     if (prot_) prot_->setLink(l);
+    ai_->onLink();
     if (qobject_cast<SimLink *>(l)) simPostTable(true);
     connectBtn_->setText(tr("Disconnect"));
     source_->setEnabled(false);
@@ -1020,7 +1319,7 @@ void MainWindow::simPostTable(bool on)
     decode_ = Simulator::postMeanings();
     decodeName_ = name;
     postLibBase_.clear();
-    postDesc_->setText(tr("press Power ON"));
+    postDesc_->setText(tr("press PC on"));
     biosGuess_->setText(tr("BIOS: detected from the POST codes after Power ON"));
 }
 
@@ -1031,13 +1330,19 @@ void MainWindow::disconnectSource()
     com_->setLink(nullptr);
     mouse_->setLink(nullptr);
     startUp_->setLink(nullptr);
+    menu_->setLink(nullptr);
+    floppyDebug_->recorder()->setLink(nullptr);
+    floppyDebug_->lines()->setLink(nullptr);           // lets go of a real drive
     disks_->setLink(nullptr);                         // first: it takes the drives away from the test PC
     if (qobject_cast<SimLink *>(link_)) simPostTable(false);
     link_->close();
     link_->deleteLater();
     link_ = nullptr;
+    if (ai_) ai_->onLink();
     if (analyzer_) analyzer_->setLink(nullptr);
     if (capture_) capture_->setLink(nullptr);
+    if (faults_) faults_->setLink(nullptr);
+    if (sid_) sid_->setLink(nullptr);
     if (boardTest_) boardTest_->setLink(nullptr);
     if (ripple_) ripple_->setLink(nullptr);
     if (snoop_) snoop_->setLink(nullptr);
@@ -1048,9 +1353,10 @@ void MainWindow::disconnectSource()
     if (romEmu_) romEmu_->setLink(nullptr);
     if (vbios_) vbios_->setLink(nullptr);
     if (conn_) conn_->setLink(nullptr);
-    if (net_) net_->setLink(nullptr);
+    if (net_) net_->box()->setLink(nullptr);
     if (connectBtn_) connectBtn_->setText(tr("Connect"));
     if (source_) source_->setEnabled(true);
+    updateConnectionUi();
     if (stateLbl_) stateLbl_->setText(tr("NOT CONNECTED"));
     if (pcState_) pcState_->setText(tr("Not connected"));
     disarm();
@@ -1324,8 +1630,10 @@ void MainWindow::updateOverride()
 
 void MainWindow::estop()
 {
+    if (auto *sid = findChild<SidPanel *>()) sid->stop();   // the tester board has its own supply
     if (link_) link_->send(AOP_NODE_SENSE, AOP_ESTOP);
     disarm();
+    if (ai_) ai_->onEstop();
     for (auto *b : railBtn_) b->setChecked(false);
     log("CMD", tr("E-STOP sent"));
     statusBar()->showMessage(tr("E-STOP sent"));
@@ -1333,7 +1641,12 @@ void MainWindow::estop()
 
 void MainWindow::log(const QString &type, const QString &text)
 {
-    events_->appendPlainText(QString("%1  %2  %3").arg(QDateTime::currentDateTime().toString("HH:mm:ss.zzz"), type, text));
+    const QString line = QString("%1  %2  %3").arg(QDateTime::currentDateTime().toString("HH:mm:ss.zzz"), type, text);
+    eventLines_ << line;
+    if (eventLines_.size() > 20000) eventLines_.removeFirst();
+    const QString kind = eventFilter_.contains(type) ? type : QStringLiteral("OTHER");
+    auto *t = eventFilter_.value(kind);
+    if (!t || t->isChecked()) events_->appendPlainText(line);
     db_.addEvent(runId_, QDateTime::currentMSecsSinceEpoch() / 1000.0, type, text);
 }
 
@@ -1347,17 +1660,19 @@ double MainWindow::toSense(uint8_t node, uint64_t ts_us) const
 void MainWindow::onFrame(const Frame &f)
 {
     framesSeen_++;
+    if (ai_) ai_->onFrame(f);
     const uint8_t src = f.hdr.src;
     if (link_) nodePort_[src] = link_->name();
     if (src == AOP_NODE_RADIO) {   // the ESP32: only its own tab and the device list
         if (radio_) radio_->onFrame(f);
+        if (net_) net_->box()->onFrame(f);
         conn_->onFrame(f);
         aop_device_info_t d;
         if (f.hdr.type == AOP_DEVICE_INFO && take(f, d)) onDeviceInfo(d);
         return;
     }
     conn_->onFrame(f);
-    if (src == AOP_NODE_BIOS) { bios_->onFrame(f); romEmu_->onFrame(f); return; }
+    if (src == AOP_NODE_BIOS) { bios_->onFrame(f); romEmu_->onFrame(f); floppyDebug_->lines()->onFrame(f); floppyDebug_->recorder()->onFrame(f); return; }
     if (f.hdr.type == AOP_FW_STATUS && vbios_->busy()) { vbios_->onFrame(f); return; }   // not an FPGA design from the board test
     if (boardTest_) boardTest_->onFrame(f);
     if (testLoop_) testLoop_->onFrame(f, 0);
@@ -1373,8 +1688,8 @@ void MainWindow::onFrame(const Frame &f)
         onRailSamples(s);
         break;
     }
-    case AOP_SLOT_RAILS: { aop_slot_rails_t s; if (take(f, s)) onSlotRails(s); break; }
-    case AOP_BUS_VITALS: { aop_bus_vitals_t v; if (take(f, v)) onVitals(v); break; }
+    case AOP_SLOT_RAILS: { aop_slot_rails_t s; if (take(f, s)) onSlotRails(s); faults_->onFrame(f); break; }
+    case AOP_BUS_VITALS: { aop_bus_vitals_t v; if (take(f, v)) onVitals(v); faults_->onFrame(f); break; }
     case AOP_POWER_STATE: { aop_power_state_t s; if (take(f, s)) onPowerState(s); break; }
     case AOP_POWERUP_TIMING: { aop_powerup_timing_t t; if (take(f, t)) onTiming(t); break; }
     case AOP_DEVICE_INFO: { aop_device_info_t d; if (take(f, d)) onDeviceInfo(d); break; }
@@ -1392,7 +1707,7 @@ void MainWindow::onFrame(const Frame &f)
         break;
     }
     case AOP_ISA_PWR_STATUS: { aop_isa_pwr_status_t s{}; if (take(f, s)) onPwrStatus(s); break; }
-    case AOP_TRIG_STATUS: { aop_trig_status_t s{}; if (take(f, s)) snoop_->trig()->onStatus(s); break; }
+    case AOP_TRIG_STATUS: { aop_trig_status_t s{}; if (take(f, s)) { snoop_->trig()->onStatus(s); analyzer_->onTrig(s); } break; }
     case AOP_IO_WATCH:
     case AOP_ROM_DATA:
         snoop_->onFrame(f);
@@ -1401,7 +1716,9 @@ void MainWindow::onFrame(const Frame &f)
     case AOP_SCREEN_REGS:
         screen_->onFrame(f);
         break;
-    case AOP_GFX_STATUS: screen_->onFrame(f); vbios_->onFrame(f); break;
+    case AOP_GFX_STATUS: screen_->onFrame(f); vbios_->onFrame(f); menu_->onFrame(f); break;
+    case AOP_VBIOS_LIST: vbios_->onFrame(f); menu_->onFrame(f); break;
+    case AOP_MENU_STATUS: menu_->onFrame(f); break;
     case AOP_HDD_STATUS:
     case AOP_HDD_READ:
     case AOP_HDD_WRITE:
@@ -1412,6 +1729,7 @@ void MainWindow::onFrame(const Frame &f)
         com_->onFrame(f);
         mouse_->onFrame(f);
         startUp_->onFrame(f);
+        menu_->onFrame(f);
         hddSrv_->onFrame(f);
         disks_->onFrame(f);
         break;
@@ -1419,7 +1737,9 @@ void MainWindow::onFrame(const Frame &f)
     case AOP_DISK_WRITE:
         disks_->onFrame(f);
         break;
-    case AOP_STREAM_STATUS: capture_->onFrame(f); net_->onFrame(f); break;
+    case AOP_FLOPPY_SYNC: floppyDebug_->recorder()->onFrame(f); break;
+    case AOP_STREAM_STATUS: capture_->onFrame(f); analyzer_->onFrame(f); faults_->onFrame(f); net_->box()->onFrame(f); break;
+    case AOP_NET_STATUS: net_->box()->onFrame(f); break;
     case AOP_EDGE_STREAM:
     case AOP_CAPTURE_STATUS:
         analyzer_->onFrame(f);
@@ -1429,7 +1749,7 @@ void MainWindow::onFrame(const Frame &f)
         aop_trip_event_t t;
         if (!take(f, t)) break;
         const QString rail = t.rail < AOP_RAIL_COUNT ? RailBox::railName(t.rail) : tr("all rails");
-        const QString cause = t.cause < int(std::size(kTripCause)) ? kTripCause[t.cause] : tr("cause %1").arg(t.cause);
+        const QString cause = t.cause < int(std::size(kTripCause)) ? tr(kTripCause[t.cause]) : tr("cause %1").arg(t.cause);
         log("TRIP", t.cause == 10 && t.value == AOP_TEMP_NONE ? tr("A DS18B20 stopped answering, PC side switched off") : t.cause == 10 ? tr("%1: %2 °C, PC side switched off").arg(cause).arg(t.value / 10.0, 0, 'f', 1) : tr("%1 on %2 (value %3)").arg(cause, rail).arg(t.value));
         statusBar()->showMessage(t.cause == 10 && t.value == AOP_TEMP_NONE ? tr("TRIP: a DS18B20 stopped answering") : tr("TRIP: %1 on %2").arg(cause, rail));
         const int r = t.rail < AOP_RAIL_COUNT ? t.rail : -1;
@@ -1777,24 +2097,24 @@ void MainWindow::onVitals(const aop_bus_vitals_t &v)
 
 void MainWindow::onPowerState(const aop_power_state_t &s)
 {
-    const QString name = s.state < int(std::size(kStateName)) ? kStateName[s.state] : QString::number(s.state);
+    const QString name = s.state < int(std::size(kStateName)) ? tr(kStateName[s.state]) : QString::number(s.state);
     const bool changed = s.state != powerState_;
     powerState_ = s.state;
     powerFlags_ = s.flags;
     railBox_->setPower(s.state, s.flags);
     stateLbl_->setText(name);
-    static const char *const plain[] = {"PC is off", "Starting", "Starting", "PC held in reset", "PC is running", "Switched off by a fault", "Waiting to restart", "Single rails on", "Sequence running", "Supply test"};
+    static const char *const plain[] = {QT_TR_NOOP("PC is off"), QT_TR_NOOP("Starting"), QT_TR_NOOP("Starting"), QT_TR_NOOP("PC held in reset"), QT_TR_NOOP("PC is running"), QT_TR_NOOP("Switched off by a fault"), QT_TR_NOOP("Waiting to restart"), QT_TR_NOOP("Single rails on"), QT_TR_NOOP("Sequence running"), QT_TR_NOOP("Supply test")};
     pcState_->setText(s.state < int(std::size(plain)) ? tr(plain[s.state]) : name);
     stateLbl_->setProperty("level", s.state == AOP_PS_TRIPPED ? "bad" : s.state == AOP_PS_RUNNING ? "good"
                                     : s.state == AOP_PS_IDLE ? "idle" : "busy");
     stateLbl_->style()->unpolish(stateLbl_);
     stateLbl_->style()->polish(stateLbl_);
     QStringList fl;
-    fl << (s.flags & AOP_PSF_ATX ? "ATX supply" : "AT supply");
-    if (s.flags & AOP_PSF_PSU_PG) fl << "PSU PG";
-    fl << (s.flags & AOP_PSF_PG_RELEASED ? "PG released" : "PG held");
-    if (s.flags & AOP_PSF_CARD_FEED) fl << "card fed";
-    if (s.flags & AOP_PSF_ISA_READY) fl << "FPGA running";
+    fl << (s.flags & AOP_PSF_ATX ? tr("ATX supply") : tr("AT supply"));
+    if (s.flags & AOP_PSF_PSU_PG) fl << tr("PSU PG");
+    fl << (s.flags & AOP_PSF_PG_RELEASED ? tr("PG released") : tr("PG held"));
+    if (s.flags & AOP_PSF_CARD_FEED) fl << tr("card fed");
+    if (s.flags & AOP_PSF_ISA_READY) fl << tr("FPGA running");
     flagsLbl_->setText(fl.join("  ·  "));
     const uint16_t fetBits[4] = {AOP_PSF_FET_P12, AOP_PSF_FET_P5, AOP_PSF_FET_P33, AOP_PSF_FET_N12};
     for (int i = 0; i < 4; i++) {
@@ -2095,19 +2415,175 @@ void MainWindow::loadDecodeTable()
     log("APP", tr("Loaded %1 POST descriptions from %2").arg(decode_.size()).arg(decodeName_));
 }
 
+
+// ---------------------------------------------------------------- 0.42.0: event filters, port watch, diagnostic bundle
+void MainWindow::applyEventFilter()
+{
+    QStringList shown;
+    for (const QString &line : std::as_const(eventLines_)) {
+        const QString type = line.section("  ", 1, 1);
+        auto *t = eventFilter_.value(eventFilter_.contains(type) ? type : QStringLiteral("OTHER"));
+        if (!t || t->isChecked()) shown << line;
+    }
+    events_->setPlainText(shown.join('\n'));
+    events_->moveCursor(QTextCursor::End);
+}
+
+void MainWindow::watchPorts()
+{
+    if (link_) return;                                // connected: the list is locked anyway
+    QStringList now, before;
+    for (const auto &p : QSerialPortInfo::availablePorts()) now << p.portName();
+    for (int i = 1; i < source_->count(); i++) before << source_->itemData(i).toString();
+    now.sort();
+    before.sort();
+    if (now != before) refreshSources();
+
+    QString card;
+    for (const auto &p : QSerialPortInfo::availablePorts()) {
+        if (p.vendorIdentifier() != AOP_USB_VID || (p.productIdentifier() != AOP_USB_PID_ISA && p.productIdentifier() != AOP_USB_PID_APP)) continue;
+        if (card.isEmpty() || p.portName() == cardPort_) card = p.portName();
+    }
+    const bool cameBack = !card.isEmpty() && !cardSeen_;
+    cardSeen_ = !card.isEmpty();
+    if (!cameBack || !QSettings().value("link/autoReconnect", false).toBool()) return;
+    if (!cardPort_.isEmpty() && card != cardPort_) return;   // another card: leave the choice to the user
+    const int i = source_->findData(card);
+    if (i < 0) return;
+    source_->setCurrentIndex(i);
+    log("LINK", tr("The card is plugged in again on %1: connecting").arg(card));
+    connectSource();
+}
+
+QString MainWindow::postLogCsv() const
+{
+    const auto csvEscape = [](QString s) {
+        if (s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r')) {
+            s.replace('"', "\"\"");
+            return '"' + s + '"';
+        }
+        return s;
+    };
+    QString out = "t_after_pg_s,delta_ms,code,meaning\n";
+    for (int r = 0; r < postTable_->rowCount(); r++) {
+        QStringList cols;
+        for (int c = 0; c < 4; c++) cols << csvEscape(postTable_->item(r, c) ? postTable_->item(r, c)->text() : QString());
+        out += cols.join(',') + "\n";
+    }
+    return out;
+}
+
+QString MainWindow::timingSummary() const
+{
+    QStringList out;
+    QStringList head{tr("Step")};
+    for (int c = 0; c < timingTable_->columnCount(); c++)
+        head << (timingTable_->horizontalHeaderItem(c) ? timingTable_->horizontalHeaderItem(c)->text() : QString());
+    out << head.join('\t');
+    for (int r = 0; r < timingTable_->rowCount(); r++) {
+        QStringList cols{timingTable_->verticalHeaderItem(r) ? timingTable_->verticalHeaderItem(r)->text() : QString()};
+        for (int c = 0; c < timingTable_->columnCount(); c++) cols << (timingTable_->item(r, c) ? timingTable_->item(r, c)->text() : QString());
+        out << cols.join('\t');
+    }
+    return out.join('\n') + '\n';
+}
+
+namespace {
+// A ZIP file with the entries stored as they are (no compression): enough for a few small text files, no extra library.
+quint32 crc32Of(const QByteArray &d)
+{
+    static quint32 table[256];
+    static bool ready = false;
+    if (!ready) {
+        for (quint32 n = 0; n < 256; n++) {
+            quint32 c = n;
+            for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[n] = c;
+        }
+        ready = true;
+    }
+    quint32 c = 0xFFFFFFFFu;
+    for (char b : d) c = table[(c ^ quint8(b)) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+bool writeStoredZip(const QString &path, const QList<QPair<QString, QByteArray>> &files, QString *error)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) { *error = f.errorString(); return false; }
+    const QDateTime now = QDateTime::currentDateTime();
+    const quint16 dosTime = quint16((now.time().hour() << 11) | (now.time().minute() << 5) | (now.time().second() / 2));
+    const quint16 dosDate = quint16(((now.date().year() - 1980) << 9) | (now.date().month() << 5) | now.date().day());
+    const auto u16 = [&f](quint16 v) { char b[2] = {char(v & 0xFF), char(v >> 8)}; f.write(b, 2); };
+    const auto u32 = [&f](quint32 v) { char b[4] = {char(v & 0xFF), char((v >> 8) & 0xFF), char((v >> 16) & 0xFF), char(v >> 24)}; f.write(b, 4); };
+    struct Entry { QByteArray name; quint32 crc, size, offset; };
+    QList<Entry> entries;
+    for (const auto &file : files) {
+        const QByteArray name = file.first.toUtf8();
+        const quint32 crc = crc32Of(file.second), size = quint32(file.second.size());
+        entries << Entry{name, crc, size, quint32(f.pos())};
+        u32(0x04034b50); u16(20); u16(0x0800); u16(0); u16(dosTime); u16(dosDate);
+        u32(crc); u32(size); u32(size); u16(quint16(name.size())); u16(0);
+        f.write(name);
+        f.write(file.second);
+    }
+    const quint32 cdStart = quint32(f.pos());
+    for (const Entry &e : std::as_const(entries)) {
+        u32(0x02014b50); u16(20); u16(20); u16(0x0800); u16(0); u16(dosTime); u16(dosDate);
+        u32(e.crc); u32(e.size); u32(e.size); u16(quint16(e.name.size())); u16(0); u16(0); u16(0); u16(0); u32(0); u32(e.offset);
+        f.write(e.name);
+    }
+    const quint32 cdSize = quint32(f.pos()) - cdStart;
+    u32(0x06054b50); u16(0); u16(0); u16(quint16(entries.size())); u16(quint16(entries.size())); u32(cdSize); u32(cdStart); u16(0);
+    if (f.error() != QFileDevice::NoError) { *error = f.errorString(); return false; }
+    return true;
+}
+}
+
+void MainWindow::saveDiagnosticBundle()
+{
+    const QString stamp = QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss");
+    const QString fn = QFileDialog::getSaveFileName(this, tr("Save diagnostic bundle"), "busranger_diagnostics_" + stamp + ".zip", "ZIP (*.zip)");
+    if (fn.isEmpty()) return;
+    QString summary;
+    QTextStream s(&summary);
+    s << "BUSRANGER " << ATXOVP_APP_VERSION << "\n";
+    s << tr("Saved") << ": " << QDateTime::currentDateTime().toString(Qt::ISODate) << "\n";
+    s << tr("Connection") << ": " << (link_ ? link_->name() : tr("not connected")) << "\n";
+    s << tr("PC state") << ": " << (pcState_ ? pcState_->text() : QString()) << "\n";
+    s << tr("Power") << ": " << (stateLbl_ ? stateLbl_->text() : QString()) << "\n";
+    if (postBig_) s << tr("Last POST code") << ": " << postBig_->text() << " - " << (postDesc_ ? postDesc_->text() : QString()) << "\n";
+    s << "\n" << tr("Voltages") << "\n" << (railBox_ ? railBox_->summary() : QString());
+    s << "\n" << tr("Power-up timing") << "\n" << timingSummary();
+    const QList<QPair<QString, QByteArray>> files{
+        {"post_log.csv", postLogCsv().toUtf8()},
+        {"events.txt", (eventLines_.join('\n') + '\n').toUtf8()},
+        {"summary.txt", summary.toUtf8()},
+    };
+    QString error;
+    if (!writeStoredZip(fn, files, &error)) {
+        QMessageBox::warning(this, tr("Save diagnostic bundle"), tr("Could not write %1: %2").arg(fn, error));
+        return;
+    }
+    log("APP", tr("Diagnostic bundle saved: %1").arg(QDir::toNativeSeparators(fn)));
+    statusBar()->showMessage(tr("Saved diagnostic bundle %1 (POST log, events, voltages and timing)").arg(QFileInfo(fn).fileName()), 6000);
+}
+
 void MainWindow::exportPostLog()
 {
+    if (postTable_->rowCount() == 0) {
+        statusBar()->showMessage(tr("No POST codes to export yet"), 4000);
+        return;
+    }
     const QString fn = QFileDialog::getSaveFileName(this, tr("Export POST log"), "post_log.csv", "CSV (*.csv)");
     if (fn.isEmpty()) return;
     QFile f(fn);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
-    QTextStream ts(&f);
-    ts << "t_after_pg_s,delta_ms,code,meaning\n";
-    for (int r = 0; r < postTable_->rowCount(); r++) {
-        QStringList cols;
-        for (int c = 0; c < 4; c++) cols << (postTable_->item(r, c) ? postTable_->item(r, c)->text() : QString());
-        ts << cols.join(',') << "\n";
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, tr("Export POST log"), tr("Could not write %1: %2").arg(fn, f.errorString()));
+        return;
     }
+    f.write(postLogCsv().toUtf8());
+    statusBar()->showMessage(tr("Exported %1 POST codes to %2").arg(postTable_->rowCount()).arg(QFileInfo(fn).fileName()), 5000);
 }
 
 void MainWindow::reloadMachines()
@@ -2173,11 +2649,11 @@ void MainWindow::setTemps(int16_t fet, int16_t shunt)
         if (!tempLbl_[i]) continue;
         QString css = "border-radius:6px;font-weight:bold;font-size:15px;padding:4px;";
         if (t[i] == AOP_TEMP_NONE) {
-            tempLbl_[i]->setText(QString("%1  -").arg(tn[i]));
+            tempLbl_[i]->setText(QString("%1  -").arg(tr(tn[i])));
             css += "background:#2A2D33;color:#7D838C;";
         } else {
             const double c = t[i] / 10.0;
-            tempLbl_[i]->setText(QString("%1  %2 °C").arg(tn[i]).arg(c, 0, 'f', 1));
+            tempLbl_[i]->setText(QString("%1  %2 °C").arg(tr(tn[i])).arg(c, 0, 'f', 1));
             css += c >= tempRed_ ? "background:#8B1A1A;color:#FFE8E8;" : c >= tempAmber_ ? "background:#7A5A00;color:#FFF4D0;"
                                                                          : "background:#1E5631;color:#E8FFE8;";
         }

@@ -95,21 +95,25 @@ private:
     ImageBox *box_;
 };
 
+class FolderDisk;
 class HddPanel : public QWidget {
     Q_OBJECT
 public:
     explicit HddPanel(HddServer *s, QWidget *parent = nullptr);
     void open(const QString &file);
     ImageBox *box() const { return box_; }
+    FolderDisk *folder() const { return folder_; }
+    bool useFolder(const QString &folder);
 signals:
     void restartWanted();
 private:
     void refresh();
     void busy();
     HddServer *srv_;
+    FolderDisk *folder_;
     Lamp *lamp_;
     QLabel *info_, *state_;
-    QPushButton *close_, *run_, *restart_;
+    QPushButton *close_, *run_, *restart_, *show_, *saved_;
     QCheckBox *ro_;
     ImageBox *box_;
 };
@@ -130,13 +134,23 @@ private:
     int at_ = 0;
 };
 
+class FloppyLines;
+class FloppyRec;
+class FloppyTest;
 class FloppyDebug : public QWidget {
     Q_OBJECT
 public:
     explicit FloppyDebug(DiskServer *s, QWidget *parent = nullptr);
     int reads() const { return n_[0]; }
+    FloppyLines *lines() const { return lines_; }
+    FloppyRec *recorder() const { return rec_; }
+    FloppyTest *test() const { return test_; }
 private:
     void refresh();
+    FloppyLines *lines_;
+    FloppyRec *rec_;
+    FloppyTest *test_;
+    QWidget *sectors_;                                // track maps and sector list: only for the card's own drives
     DiskServer *srv_;
     QLabel *line_;
     TrackMap *map_[2];

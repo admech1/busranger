@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(atxovp_proto C)
-add_library(atxovp_proto STATIC src/atxovp_proto.c src/aop_kbd.c src/aop_screen.c)
+add_library(atxovp_proto STATIC src/atxovp_proto.c src/aop_kbd.c src/aop_screen.c src/aop_floppyrec.c)
 target_include_directories(atxovp_proto PUBLIC include)
 set_property(TARGET atxovp_proto PROPERTY C_STANDARD 99)
 if(PROJECT_IS_TOP_LEVEL)

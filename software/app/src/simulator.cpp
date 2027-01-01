@@ -1,5 +1,8 @@
 #include "simulator.h"
+#include <QCoreApplication>
+#include <algorithm>
 #include "simbus.h"
+#include "floppylines.h"
 #include <QRandomGenerator>
 #include <algorithm>
 #include <cmath>
@@ -18,6 +21,7 @@ Simulator::Simulator(QObject *parent) : QObject(parent)
     aop_rx_init(&rx_, &Simulator::onFrame, this);
     timer_.setInterval(5);
     connect(&timer_, &QTimer::timeout, this, &Simulator::tick);
+    newCard(!QCoreApplication::applicationName().endsWith("-test"));
     postSeq_ = postCodes();
 }
 
@@ -82,6 +86,7 @@ void Simulator::start()
     clock_.start();
     timer_.start();
     nextSync_ = 1000000;
+    QTimer::singleShot(0, this, &Simulator::sendState);      // so that the app knows at once whether the PC is on
 }
 
 void Simulator::stop() { timer_.stop(); }
@@ -115,7 +120,7 @@ void Simulator::radioCmd(const aop_hdr_t *hdr, const uint8_t *payload)
     case AOP_DEVICE_INFO: {
         aop_device_info_t d{};
         d.node = AOP_NODE_RADIO;
-        d.fw_minor = 2;
+        d.fw_minor = 3;
         std::strncpy(d.fw_build, "sim", sizeof d.fw_build);
         answer(AOP_DEVICE_INFO, &d, sizeof d);
         break;
@@ -123,6 +128,7 @@ void Simulator::radioCmd(const aop_hdr_t *hdr, const uint8_t *payload)
     case AOP_WIFI_STATUS: {
         aop_wifi_status_t s{};
         s.last_scan_count = simScan_;
+        if (simWifi_.on && wifiGood_ && now() >= wifiAt_) { s.state = AOP_WS_JOINED; s.channel = 6; s.rssi_dbm = -48; s.ssid_len = simWifi_.ssid_len; std::memcpy(s.ssid, simWifi_.ssid, 32); simIp(s.ip, 88); }
         s.uptime_s = uint32_t(now() / 1000000);
         s.free_heap = 200 * 1024;
         answer(AOP_WIFI_STATUS, &s, sizeof s);
@@ -138,13 +144,73 @@ void Simulator::radioCmd(const aop_hdr_t *hdr, const uint8_t *payload)
         }
         { aop_wifi_scan_done_t d{AOP_WSS_OK, 0, 3, 2500}; answer(AOP_WIFI_SCAN_DONE, &d, sizeof d); }
         break;
+    case AOP_WIFI_CFG: {                               // joins any network whose password is not "wrong..."
+        aop_wifi_cfg_t c;
+        aop_wifi_net_t &s = simWifi_;
+        uint8_t bad = 0;
+        if (hdr->len >= sizeof c) {
+            std::memcpy(&c, payload, sizeof c);
+            if (c.op == AOP_WO_JOIN && (!c.ssid_len || c.ssid_len > 32 || (c.pass_len && c.pass_len < 8) || c.pass_len > 64)) bad = 1;
+            else if (c.op == AOP_WO_JOIN) {
+                s = {};
+                s.on = 1; s.mode = c.mode; s.has_pass = c.pass_len != 0; s.ssid_len = c.ssid_len; std::memcpy(s.ssid, c.ssid, c.ssid_len); std::memcpy(s.ip, c.ip, 16);
+                wifiGood_ = std::memcmp(c.pass, "wrong", 5) != 0;
+                wifiAt_ = now() + 1500000;
+            } else if (c.op == AOP_WO_OFF) s.on = 0;
+            else if (c.op == AOP_WO_ON) { s.on = s.ssid_len != 0; wifiAt_ = now() + 1500000; }
+            else if (c.op == AOP_WO_FORGET) s = {};
+        }
+        aop_wifi_net_t o = s;
+        if (o.on) {
+            const bool done = now() >= wifiAt_;
+            o.state = !done ? AOP_WS_JOINING : wifiGood_ ? AOP_WS_JOINED : AOP_WS_KBD_LINK;
+            o.why = done && !wifiGood_ ? AOP_WY_PASSWORD : AOP_WY_OK;
+            if (done && wifiGood_) { o.channel = 6; o.rssi_dbm = -48; if (o.mode == AOP_NM_AUTO) { simIp(o.ip, 88); simIp(o.gateway, 1); simIp(o.dns, 1); const uint8_t m[4] = {255, 255, 255, 0}; std::memcpy(o.mask, m, 4); } }
+        }
+        if (bad) o.why = AOP_WY_BAD;
+        cb_.wifi = o.state == AOP_WS_JOINED ? QString("%1.%2.%3.%4").arg(o.ip[0]).arg(o.ip[1]).arg(o.ip[2]).arg(o.ip[3]) : QString();
+        answer(AOP_WIFI_NET, &o, sizeof o);
+        break;
+    }
+    case AOP_BT_CMD: {                                 // one made-up keyboard; pairing asks for six digits and takes 4 s
+        aop_bt_cmd_t c;
+        aop_bt_status_t &s = simBt_;
+        if (hdr->len >= sizeof c) {
+            std::memcpy(&c, payload, sizeof c);
+            if (c.op == AOP_BO_ON) s.state = s.paired ? AOP_BS_CONNECTED : AOP_BS_ON;
+            else if (c.op == AOP_BO_OFF) s.state = AOP_BS_OFF;
+            else if (c.op == AOP_BO_SEARCH) {
+                if (s.state == AOP_BS_OFF) s.state = AOP_BS_ON;
+                aop_bt_device_t d{0, AOP_BK_KEYBOARD, 0, {2, 1, 1, 1, 1, 1}, -52, "Simulated keyboard"}, m{1, AOP_BK_MOUSE, 0, {2, 1, 1, 1, 1, 2}, -60, "Simulated mouse"};
+                answer(AOP_BT_DEVICE, &d, sizeof d); answer(AOP_BT_DEVICE, &m, sizeof m);
+                const aop_bt_done_t e{0, 2};
+                answer(AOP_BT_DONE, &e, sizeof e);
+            } else if (c.op == AOP_BO_PAIR) { s.state = AOP_BS_PAIRING; s.passkey = 48213; std::memcpy(s.name, c.name, sizeof s.name); std::memcpy(s.addr, c.addr, 6); s.err = 0; btAt_ = now() + 4000000; }
+            else if (c.op == AOP_BO_FORGET) { s.paired = 0; std::memset(s.name, 0, sizeof s.name); if (s.state != AOP_BS_OFF) s.state = AOP_BS_ON; }
+        }
+        if (s.state == AOP_BS_PAIRING && now() >= btAt_) { s.passkey = 0; s.err = s.name[10] == 'k' ? 0 : AOP_BE_NO_KEYBOARD; s.paired = !s.err; s.state = s.paired ? AOP_BS_CONNECTED : AOP_BS_ON; if (!s.paired) std::memset(s.name, 0, sizeof s.name); }
+        s.battery = s.state == AOP_BS_CONNECTED ? 85 : 0xFF;
+        answer(AOP_BT_STATUS, &s, sizeof s);
+        break;
+    }
     case AOP_KBD_REPORT: {
         aop_kbd_report_t r;
         if (hdr->len < sizeof r) break;
         std::memcpy(&r, payload, sizeof r);
         aop_kbd_status_t s{};
         s.seq = r.seq;
-        s.link = r.mode == AOP_KBD_TEST ? AOP_KL_TEST : r.mode == AOP_KBD_ADAPTER ? AOP_KL_NO_ADAPTER : AOP_KL_OFF;
+        s.link = r.mode == AOP_KBD_TEST ? AOP_KL_TEST : r.mode == AOP_KBD_ADAPTER ? AOP_KL_DELIVERED : AOP_KL_OFF;
+        if (r.mode == AOP_KBD_ADAPTER) {               // a simulated keyboard module: the card BIOS's menu takes its keys, the simulated DOS doesn't
+            const uint8_t mac[6] = {0x02, 0x15, 0x15, 0x15, 0x15, 0x16};
+            std::memcpy(s.adapter, mac, 6);
+            s.rssi_dbm = -40;
+            s.leds = state_ == AOP_PS_RUNNING ? 0x88 : 0xA8;
+            uint8_t k[AOP_KBD_KEYS] = {};
+            std::memcpy(k, r.keys, std::min<size_t>(r.nkeys, AOP_KBD_KEYS));
+            static const QMap<uint8_t, uint8_t> to{{0x1B, CardBiosSim::X}, {0x52, CardBiosSim::Up}, {0x51, CardBiosSim::Down}, {0x50, CardBiosSim::Left}, {0x4F, CardBiosSim::Right}, {0x28, CardBiosSim::Enter}, {0x58, CardBiosSim::Enter}, {0x29, CardBiosSim::Esc}};
+            for (uint8_t u : k) if (u && !std::count(std::begin(keysDown_), std::end(keysDown_), u) && to.contains(u)) cb_.key(to[u], now());
+            std::memcpy(keysDown_, k, sizeof k);
+        }
         if (r.mode == AOP_KBD_TEST)
             s.ncodes = uint8_t(aop_kbd_update(&simKbd_, r.set ? r.set : 2, r.mods, r.keys, std::min<size_t>(r.nkeys, AOP_KBD_KEYS), s.codes, sizeof s.codes));
         else simKbd_ = {};
@@ -158,6 +224,8 @@ void Simulator::radioCmd(const aop_hdr_t *hdr, const uint8_t *payload)
 // The BIOS module with a made-up BIOS chip on the ROM cable.
 void Simulator::romCmd(const aop_hdr_t *hdr, const uint8_t *payload)
 {
+    if (hdr->type == AOP_FLOPPY_REC || hdr->type == AOP_FLOPPY_REC_READ) { floppyRec(hdr, payload); return; }
+    if (hdr->type == AOP_FLOPPY_CMD) { floppyCmd(hdr, payload); return; }
     aop_romemu_status_t &s = simRom_;
     const bool pcOn = state_ != AOP_PS_IDLE;
     s.err = AOP_RX_OK;
@@ -218,6 +286,148 @@ void Simulator::romCmd(const aop_hdr_t *hdr, const uint8_t *payload)
     s.size = uint32_t(simChip_.size());
     s.crc32 = aop_crc32(reinterpret_cast<const uint8_t *>(simChip_.constData()), size_t(simChip_.size()), 0);
     emitFrame(AOP_NODE_BIOS, AOP_ROMEMU_STATUS, &s, sizeof s, AOP_F_RESPONSE, hdr->seq);
+}
+
+void Simulator::floppyCmd(const aop_hdr_t *hdr, const uint8_t *payload)
+{
+    using namespace fl;
+    aop_floppy_cmd_t c{};
+    std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+    flCmd_ = now();
+    const bool sel = flSel(simFl_.lines), motor = flMotor(simFl_.lines);
+    const uint8_t job = simFl_.on ? simFl_.err : uint8_t(AOP_RX_OK);     // a refusal is only in the answer; the messages in between keep the result of the last movement
+    if (c.op != AOP_FO_STATUS || !simFl_.on) simFl_.err = AOP_RX_OK;
+    const uint16_t hand = 1u << DENS | 1u << MOTA | 1u << SELB | 1u << SELA | 1u << MOTB | 1u << DIR | 1u << SIDE;
+    const uint64_t t = now();
+    const auto move = [&](int n) {
+        const uint64_t each = c.step_us ? c.step_us : 6000;
+        flEach_ = uint32_t(each); flLeft_ = qAbs(n); flDir_ = n > 0 ? 1 : -1; flStep_ = t;
+        simFl_.lines = uint16_t(n > 0 ? simFl_.lines | 1u << DIR : simFl_.lines & ~(1u << DIR));
+        const int head = qBound(0, simHead_ + n, 82);
+        flRec_.at(t, n > 0 ? AOP_FL_DIR : 0, n > 0 ? 0 : AOP_FL_DIR);
+        for (int i = 0; i < qAbs(n); i++) { flRec_.at(t + 1 + uint64_t(i) * each, AOP_FL_STEP, 0); flRec_.at(t + 101 + uint64_t(i) * each, 0, AOP_FL_STEP); }
+        if (sel && n) flRec_.at(t + 102 + uint64_t(qAbs(n) - 1) * each, head ? 0 : AOP_FL_TRACK0, uint16_t(AOP_FL_DSKCHG | (head ? AOP_FL_TRACK0 : 0)));
+    };
+    floppyMove();
+    if (flLeft_ && (c.op == AOP_FO_STEP || c.op == AOP_FO_TRACK0 || c.op == AOP_FO_WRITE)) { simFl_.err = AOP_RX_BUSY; floppyLines(hdr->seq); simFl_.err = job; return; }
+    switch (c.op) {
+    case AOP_FO_ON: flLeft_ = 0; flHome_ = false; simFl_ = {}; simFl_.on = 1; simFl_.mode = c.mode; simFl_.cyl = -1; flNext_ = 0; flRec_.stop(t); flRec_.reset(); flTurn_ = flPc_ = t; break;
+    case AOP_FO_OFF: flLeft_ = 0; flHome_ = false; flRec_.stop(t); flRec_.reset(); simFl_ = {}; break;
+    case AOP_FO_SET:
+        if (!simFl_.on || simFl_.mode != AOP_FM_CONTROLLER || c.mask & ~hand) { simFl_.err = AOP_RX_REFUSED; break; }
+        simFl_.lines = uint16_t((simFl_.lines & ~c.mask) | (c.lines & c.mask));
+        flRec_.at(t, c.lines & c.mask, c.mask & ~c.lines);
+        if (c.mask & AOP_FL_SELECT_A) { const uint16_t in = uint16_t((simHead_ ? 0 : AOP_FL_TRACK0) | (simChange_ ? AOP_FL_DSKCHG : 0)); flRec_.at(t, c.lines & AOP_FL_SELECT_A ? in : 0, c.lines & AOP_FL_SELECT_A ? 0 : in | AOP_FL_INDEX); }
+        break;
+    case AOP_FO_STEP: if (simFl_.on && simFl_.mode == AOP_FM_CONTROLLER) move(c.flags & 1 ? c.steps : -int(c.steps)); else simFl_.err = AOP_RX_NOT_ON; break;
+    case AOP_FO_TRACK0:
+        if (!simFl_.on || simFl_.mode != AOP_FM_CONTROLLER) simFl_.err = AOP_RX_NOT_ON;
+        else if (!sel || flSel0_) simFl_.err = AOP_RX_REFUSED;             // the card only knows the two select lines of a PC
+        else { const bool blind = flFault_ == FloppyNoTrack0 || flFault_ == FloppyNone; move(blind ? -90 : flFault_ == FloppyJammed ? 0 : -simHead_); flHome_ = blind; if (!flLeft_) simFl_.cyl = 0; }
+        break;
+    case AOP_FO_WRITE:
+        flWrites_++;
+        if (!simFl_.on || c.key != AOP_FLOPPY_WRITE_KEY || simFl_.mode != AOP_FM_CONTROLLER) simFl_.err = AOP_RX_REFUSED;
+        else if (!sel || !motor) simFl_.err = AOP_RX_REFUSED;
+        else { simErased_[simFl_.lines >> SIDE & 1][simHead_] = true; flGate_ = now() + 200000; flRec_.at(t, AOP_FL_WGATE, 0); flRec_.at(t + 200000, 0, AOP_FL_WGATE); }
+        break;
+    default: break;
+    }
+    floppyLines(hdr->seq);
+    if (simFl_.err && simFl_.on) simFl_.err = job;
+}
+
+QString Simulator::floppyFaultName(int f)
+{
+    const QString n[] = {tr("Good drive"), tr("No drive"), tr("Turns 4 % too slow"), tr("Turns 1.2 % too slow"), tr("Speed not steady"), tr("No disk in it"), tr("Index sensor broken"), tr("Track 0 sensor broken"),
+                         tr("Heads don't move"), tr("Loses steps on the way in"), tr("Loses steps on the way out"), tr("Has only 40 tracks"), tr("Write protect sensor stuck")};
+    return n[qBound(0, f, FloppyFaults - 1)];
+}
+
+// The steps that are due by now, one after the other as the card gives them
+void Simulator::floppyMove()
+{
+    using namespace fl;
+    for (; flLeft_ && now() >= flStep_ + flEach_; flStep_ += flEach_) {
+        flLeft_--;
+        simFl_.steps++;
+        simFl_.changed |= 1u << STEP;
+        const bool miss = flFault_ == FloppyJammed || (flFault_ == FloppyLosesIn && flDir_ > 0 && simFl_.steps % 13 == 0) || (flFault_ == FloppyLosesOut && flDir_ < 0 && simFl_.steps % 27 == 0);
+        if (flSel(simFl_.lines) && flFault_ != FloppyNone) {
+            if (!miss) simHead_ = qBound(0, simHead_ + flDir_, flFault_ == Floppy40 ? 41 : 82);
+            if (flFault_ != FloppyEmpty) simChange_ = false;
+        }
+        if (flSel0_) simFl_.cyl = -1;
+        if (simFl_.cyl >= 0) simFl_.cyl = int16_t(qMax(0, simFl_.cyl + flDir_));
+        if (flSel(simFl_.lines) && !flSel0_ && !simHead_ && flFault_ != FloppyNoTrack0 && flFault_ != FloppyNone) { simFl_.cyl = 0; }
+        if (!flLeft_ && flHome_) { simFl_.err = AOP_RX_NO_TRACK0; flHome_ = false; }
+    }
+}
+
+void Simulator::floppyRecStatus(int seq, uint8_t err)
+{
+    aop_floppy_rec_status_t s = flRec_.status();
+    s.err = err;
+    emitFrame(AOP_NODE_BIOS, AOP_FLOPPY_REC_STATUS, &s, sizeof s, seq < 0 ? 0 : AOP_F_RESPONSE, uint8_t(seq));
+}
+
+void Simulator::floppyRec(const aop_hdr_t *hdr, const uint8_t *payload)
+{
+    if (hdr->type == AOP_FLOPPY_REC_READ) {
+        aop_romemu_read_t r{};
+        std::memcpy(&r, payload, hdr->len < sizeof r ? hdr->len : sizeof r);
+        const auto &d = flRec_.data();
+        if (flRec_.busy() || r.len > 1008 || r.offset > d.size() || r.len > d.size() - r.offset) { floppyRecStatus(hdr->seq, AOP_RX_SIZE); return; }
+        QByteArray p(reinterpret_cast<const char *>(&r.offset), 4);
+        p.append(reinterpret_cast<const char *>(d.data()) + r.offset, qsizetype(r.len));
+        emitFrame(AOP_NODE_BIOS, AOP_FLOPPY_REC_DATA, p.constData(), uint16_t(p.size()), AOP_F_RESPONSE, hdr->seq);
+        return;
+    }
+    aop_floppy_rec_t c{};
+    std::memcpy(&c, payload, hdr->len < sizeof c ? hdr->len : sizeof c);
+    flCmd_ = now();
+    uint8_t err = AOP_RX_OK;
+    if (c.op == AOP_FR_ARM) err = simFl_.on ? flRec_.arm(c, now()) : uint8_t(AOP_RX_NOT_ON);
+    if (c.op == AOP_FR_STOP) flRec_.stop(now());
+    if (c.op == AOP_FR_NOW) flRec_.now(now());
+    floppyRecStatus(hdr->seq, err);
+}
+
+void Simulator::floppyLines(int seq)
+{
+    using namespace fl;
+    simFl_.supported = 3;
+    const uint16_t in = 1u << INDEX | 1u << TRK00 | 1u << WPT | 1u << RDATA | 1u << DSKCHG;
+    aop_floppy_lines_t s = simFl_;
+    s.lines &= uint16_t(~in);
+    bool sel = flSel(s.lines), turn = flMotor(s.lines);
+    int head = simHead_;
+    if (s.on && s.mode == AOP_FM_TAP) {                                  // a PC that reads its drive for a second in every four
+        const uint64_t ms = now() / 1000 % 4000;
+        sel = turn = state_ == AOP_PS_RUNNING && ms < 1500;
+        head = int(ms / 100);
+        if (sel) { s.lines = 1u << SELA | 1u << MOTA | (ms / 50 % 2 ? 1u << SIDE : 0); s.changed |= 1u << STEP | 1u << SIDE; }
+        s.cyl = int16_t(sel ? head : -1);
+        if (sel) s.steps = uint32_t(head);
+    }
+    const int bad = s.mode == AOP_FM_CONTROLLER ? flFault_ : 0;
+    if (s.on && sel && bad != FloppyNone) {
+        if (bad == FloppyWpStuck || bad == FloppyEmpty) s.lines |= 1u << WPT;
+        if (bad == FloppyEmpty) { turn = false; s.lines |= 1u << DSKCHG; }
+        if (bad == FloppyJammed) s.lines |= 1u << TRK00;
+        if (!head && bad != FloppyNoTrack0) s.lines |= 1u << TRK00;
+        if (simChange_ && s.mode == AOP_FM_CONTROLLER) s.lines |= 1u << DSKCHG;
+        if (turn) {
+            const bool erased = simErased_[s.lines >> SIDE & 1][head];
+            s.changed |= 1u << INDEX | (erased ? 0 : 1u << RDATA);
+            s.rpm_x10 = uint16_t((bad == FloppySlow ? 2880 : bad == FloppyNearSlow ? 2964 : 3001) + (bad == FloppyShaky ? now() / 100000 % 8 * 12 : now() / 100000 % 3));
+            s.rd_pulses = erased ? 40 : 71000 + uint32_t(now() / 100000 % 700);
+            if (bad == FloppyNoIndex) { s.rpm_x10 = 0; s.rd_pulses = 0; s.changed &= uint16_t(~(1u << INDEX)); }
+        }
+    }
+    if (now() < flGate_) s.lines |= 1u << WGATE;
+    simFl_.changed = 0;
+    emitFrame(AOP_NODE_BIOS, AOP_FLOPPY_LINES, &s, sizeof s, seq < 0 ? 0 : AOP_F_RESPONSE, seq);
 }
 
 void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
@@ -464,7 +674,15 @@ void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
             }
         } else if (hdr->type == AOP_FW_END && simUp_.target == 2) {
             if (aop_crc32(reinterpret_cast<const uint8_t *>(simImg_.constData()), size_t(simImg_.size()), 0) != simUp_.crc32) st.status = AOP_FWS_CRC_ERR;
-            else { simGfx_.size = simUp_.size; simGfx_.crc32 = simUp_.crc32; }
+            else {
+                auto &p = simVb_.slot[simUp_.reserved[0] % AOP_VBIOS_PLACES];
+                p = {};
+                p.crc32 = simUp_.crc32;
+                vbSplash_[simUp_.reserved[0] % AOP_VBIOS_PLACES] = simImg_.contains("BUSRANGER");
+                vbMenu_[simUp_.reserved[0] % AOP_VBIOS_PLACES] = simImg_.contains("BUSRANGER") && simImg_.contains("Press");
+                std::snprintf(p.name, sizeof p.name, "Video BIOS %d", simUp_.reserved[0] % int(AOP_VBIOS_PLACES) + 1);
+                if (!simUp_.reserved[0]) { simGfx_.size = simUp_.size; simGfx_.crc32 = simUp_.crc32; }
+            }
         } else if (hdr->type == AOP_FW_END) {
             slotSize_[slotSeq_ % 2 ? 0 : 1] = upSize_;
             slotSeq_++;
@@ -480,7 +698,31 @@ void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
         if (c.op == AOP_GX_ON) { if (simGfx_.size) simGfx_.flags |= AOP_GXF_ON; else simGfx_.err = AOP_GXE_NO_IMAGE; }
         if (c.op == AOP_GX_OFF) simGfx_.flags = 0;
         simGfx_.state = !pcOn ? AOP_GXS_NO_DESIGN : simGfx_.flags & AOP_GXF_ON ? AOP_GXS_RUNNING : AOP_GXS_OFF;
+        if (simGfx_.state != AOP_GXS_RUNNING) simVb_.loaded = 0xFF;
+        else if (c.op == AOP_GX_ON || simVb_.loaded == 0xFF) simVb_.loaded = simVb_.chosen;
         emitFrame(AOP_NODE_ISA, AOP_GFX_STATUS, &simGfx_, sizeof simGfx_, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_NET_CFG: {
+        aop_net_status_t s{};
+        const auto n32 = [](const uint8_t *a) { return uint32_t(a[0]) << 24 | uint32_t(a[1]) << 16 | uint32_t(a[2]) << 8 | a[3]; };
+        if (hdr->len >= sizeof(aop_net_cfg_t)) {
+            aop_net_cfg_t c;
+            std::memcpy(&c, payload, sizeof c);
+            const uint32_t m = n32(c.mask);
+            if (c.mode == AOP_NM_FIXED) s.err = !c.ip[0] || c.ip[0] > 223 ? AOP_NE_IP : m < 0xFF000000u || (~m & (~m + 1)) ? AOP_NE_MASK : n32(c.gateway) && ((n32(c.gateway) ^ n32(c.ip)) & m) ? AOP_NE_GATEWAY : AOP_NE_OK;
+            if (!s.err) simNet_ = c;
+        }
+        s.cfg = simNet_;
+        const uint8_t mac[6] = {0x02, 0x15, 0x15, 0x15, 0x15, 0x15};
+        std::memcpy(s.mac, mac, 6);
+        s.lease_s = 0xFFFFFFFFu; s.wifi_state = 0xFF;
+        if (state_ == AOP_PS_RUNNING) {
+            s.speed = 3;
+            if (simNet_.mode == AOP_NM_FIXED) { s.state = AOP_NS_FIXED; std::memcpy(s.ip, simNet_.ip, 16); }
+            else { s.state = AOP_NS_DHCP; simIp(s.ip, 77); simIp(s.gateway, 1); simIp(s.dns, 1); simIp(s.server, 1); const uint8_t k[4] = {255, 255, 255, 0}; std::memcpy(s.mask, k, 4); s.lease_s = 86400 - uint32_t(now() / 1000000 % 43200); }
+        }
+        emitFrame(AOP_NODE_ISA, AOP_NET_STATUS, &s, sizeof s, AOP_F_RESPONSE, hdr->seq);
         break;
     }
     case AOP_STREAM_CFG: {   // the network and the second USB port, as if both were plugged in
@@ -509,9 +751,36 @@ void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
         if (!hdr->len && !pcOn) simSlot_.err = AOP_SE_NO_DESIGN;
         simSlot_.running = pcOn && simSlot_.cfg.devices;
         simSlot_.com_lines = pcOn && (simSlot_.cfg.options & AOP_SO_MOUSE) && postIdx_ >= postSeq_.size() ? 3 : 0;   // its DOS loads a mouse driver
-        emitFrame(AOP_NODE_ISA, AOP_SLOT_STATUS, &simSlot_, sizeof simSlot_, 0, hdr->seq);
+        emitFrame(AOP_NODE_ISA, AOP_SLOT_STATUS, &simSlot_, sizeof simSlot_, AOP_F_RESPONSE, hdr->seq);
         break;
     }
+    case AOP_VBIOS_CMD: {
+        aop_vbios_cmd_t c{};
+        simVb_.err = 0;
+        if (hdr->len >= sizeof c) {
+            std::memcpy(&c, payload, sizeof c);
+            auto &p = simVb_.slot[c.slot % AOP_VBIOS_PLACES];
+            if (c.op != AOP_VB_LIST && (c.slot >= AOP_VBIOS_PLACES || !p.name[0])) simVb_.err = 1;
+            else if (c.op == AOP_VB_NAME) std::memcpy(p.name, c.name, sizeof p.name);
+            else if (c.op == AOP_VB_CHOOSE) simVb_.chosen = c.slot;
+            else if (c.op == AOP_VB_DELETE) { if (!c.slot || c.slot == simVb_.chosen || c.slot == simVb_.loaded) simVb_.err = 2; else p = {}; }
+        }
+        emitFrame(AOP_NODE_ISA, AOP_VBIOS_LIST, &simVb_, sizeof simVb_, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_MENU_CFG: {
+        aop_menu_cfg_t c{};
+        aop_menu_status_t s{};
+        if (hdr->len >= sizeof c) {
+            std::memcpy(&c, payload, sizeof c);
+            if (c.boot > 2 || c.place > 2 || c.screens > 3) s.err = 1; else simMenu_ = c;
+        }
+        s.flags = simSlot_.cfg.devices & AOP_SD_CARDBIOS ? 1 : 0;
+        s.cfg = simMenu_;
+        emitFrame(AOP_NODE_ISA, AOP_MENU_STATUS, &s, sizeof s, AOP_F_RESPONSE, hdr->seq);
+        break;
+    }
+    case AOP_MENU_KEY: if (hdr->len) { menuKeys.append(char(payload[0])); cb_.key(payload[0], now()); } break;
     case AOP_MOUSE: {
         aop_mouse_t m;
         if (hdr->len < sizeof m || !(simSlot_.cfg.options & AOP_SO_MOUSE)) break;
@@ -573,20 +842,16 @@ void Simulator::handle(const aop_hdr_t *hdr, const uint8_t *payload)
         std::memcpy(&s.cfg, payload, hdr->len < sizeof s.cfg ? hdr->len : sizeof s.cfg);
         s.supported = 1;
         s.levels = AOP_TRL_CLOCK | AOP_TRL_PROBE | AOP_TRL_PULSING;
+        SimBus::outUs = s.cfg.len_us ? s.cfg.len_us : 1;
+        SimBus::outLow = s.cfg.sources & AOP_TRS_INVERT;
+        SimBus::outCode = !(s.cfg.flags & AOP_TRF_OUTPUT) ? -1 : s.cfg.sources & AOP_TRS_POST_ANY ? 256 : s.cfg.sources & AOP_TRS_POST_VALUE ? s.cfg.post_value : -1;
+        if (SimBus::outLow) s.levels |= AOP_TRL_TRIG_OUT;
         s.clk_hz = 14318180;
         emitFrame(AOP_NODE_ISA, AOP_TRIG_STATUS, &s, sizeof s, AOP_F_RESPONSE, hdr->seq);
         break;
     }
     case AOP_ISA_RESET_REQ:
-        if (state_ == AOP_PS_RUNNING) {
-            postIdx_ = 0;
-            nextPost_ = now() + 300000;
-            uint8_t rs[9] = {};
-            uint64_t t = now();
-            std::memcpy(rs, &t, 8);
-            rs[8] = 1;
-            emitFrame(AOP_NODE_ISA, AOP_RESET_EDGE, rs, sizeof rs);
-        }
+        if (state_ == AOP_PS_RUNNING) restartPc();
         break;
     default:
         break;
@@ -611,6 +876,7 @@ void Simulator::powerOn(bool safe)
     }
     flags_ &= ~(AOP_PSF_PSU_PG | AOP_PSF_PG_RELEASED);
     postIdx_ = 0;
+    cb_.stop();
     hangBeeped_ = false;
     sendState();
 }
@@ -654,6 +920,8 @@ void Simulator::railCmd(const aop_rail_cmd_t &c, uint8_t seq)
 
 void Simulator::powerOff()
 {
+    cb_.stop();
+    simVb_.loaded = 0xFF;
     state_ = AOP_PS_IDLE;
     manualMask_ = 0;
     manualPg_ = false;
@@ -753,6 +1021,90 @@ void Simulator::sendScreenRegs()
     emitFrame(AOP_NODE_ISA, AOP_SCREEN_REGS, &r, sizeof r);
 }
 
+// ---------------------------------------------------------------- the card's own BIOS
+void Simulator::newCard(bool on)
+{
+    simVb_ = {0, 0, 0xFF, AOP_VBIOS_PLACES, {}};
+    simMenu_ = {};
+    simGfx_ = {};
+    simSlot_.cfg.devices = 0;
+    std::fill(std::begin(vbSplash_), std::end(vbSplash_), false);
+    std::fill(std::begin(vbMenu_), std::end(vbMenu_), false);
+    if (!on) return;
+    simVb_.slot[0].crc32 = 0x02F1278F; std::strcpy(simVb_.slot[0].name, "BUSRANGER start-up");    // busranger_video_bios_v4_menu, et4000_video_bios_8086
+    simVb_.slot[1].crc32 = 0xE81AA311; std::strcpy(simVb_.slot[1].name, "Plain ET4000");
+    vbSplash_[0] = vbMenu_[0] = true;
+    simGfx_.size = AOP_GFX_BIOS_SIZE; simGfx_.crc32 = simVb_.slot[0].crc32; simGfx_.flags = AOP_GXF_ON;
+    simSlot_.cfg.devices = AOP_SD_CARDBIOS; simSlot_.cfg.fdc_irq = 6;
+}
+
+int Simulator::slotAt(int nth) const { for (int i = 0; i < int(AOP_VBIOS_PLACES); i++) if (simVb_.slot[i].name[0] && !nth--) return i; return 0; }
+
+CardBiosSim::Set Simulator::menuSet() const
+{
+    const aop_slot_cfg_t &c = simSlot_.cfg;
+    CardBiosSim::Set s;
+    for (int i = 0; i < simVb_.chosen; i++) s.video += simVb_.slot[i].name[0] != 0;
+    s.boot = simMenu_.boot;
+    s.hdd = !(c.devices & AOP_SD_HDD) ? 0 : simMenu_.place == 2 || (!simMenu_.place && (simHdd_.disk.flags & AOP_HF_BEHIND)) ? 2 : 1;
+    if (c.devices & AOP_SD_COM) { const bool m = c.options & AOP_SO_MOUSE; s.serial = c.com_port ? (m ? 4 : 3) : m ? 1 : 2; }
+    s.floppy = (c.devices & AOP_SD_FLOPPY) != 0;
+    s.screens = simMenu_.screens;
+    return s;
+}
+
+void Simulator::menuSave(const CardBiosSim::Set &s)    // as cbios15.c does: a line not touched keeps what the host set
+{
+    const CardBiosSim::Set was = menuSet();
+    aop_slot_cfg_t &c = simSlot_.cfg;
+    const auto dev = [&c](uint8_t b, bool on) { c.devices = uint8_t(on ? c.devices | b : c.devices & ~b); };
+    if (s.hdd != was.hdd) { dev(AOP_SD_HDD, s.hdd); simMenu_.place = uint8_t(s.hdd); }
+    if (s.serial != was.serial) {
+        const bool m = s.serial == 1 || s.serial == 4;
+        dev(AOP_SD_COM, s.serial);
+        c.options = uint8_t(m ? c.options | AOP_SO_MOUSE : c.options & ~AOP_SO_MOUSE);
+        if (s.serial) { c.com_port = s.serial >= 3; c.com_irq = s.serial >= 3 ? 3 : 4; }
+    }
+    if (s.floppy != was.floppy) dev(AOP_SD_FLOPPY, s.floppy);
+    simMenu_.boot = uint8_t(s.boot); simMenu_.screens = uint8_t(s.screens);
+    if (s.video != was.video) simVb_.chosen = uint8_t(slotAt(s.video));
+    saved = 1;
+    logText(AOP_NODE_ISA, "Card BIOS menu: settings saved, the PC restarts");
+    emitFrame(AOP_NODE_ISA, AOP_SLOT_STATUS, &simSlot_, sizeof simSlot_);
+    emitFrame(AOP_NODE_ISA, AOP_VBIOS_LIST, &simVb_, sizeof simVb_);
+}
+
+void Simulator::cardBiosAt(uint8_t post, uint64_t t)
+{
+    if (post != 0x28 && post != 0x55) return;
+    const bool menu = simSlot_.cfg.devices & AOP_SD_CARDBIOS, gfx = simGfx_.flags & AOP_GXF_ON;
+    if (post == 0x28) {
+        if (gfx) simVb_.loaded = simVb_.chosen;
+        const int v = simVb_.chosen % int(AOP_VBIOS_PLACES);
+        cb_.names.clear();
+        for (const auto &x : simVb_.slot) if (x.name[0]) cb_.names << QString::fromLatin1(x.name, int(qstrnlen(x.name, sizeof x.name)));
+        cb_.foot = QString("Card firmware 0.1.32, FPGA design 8, network address %1").arg(simNet_.mode == AOP_NM_FIXED ? QString("%1.%2.%3.%4").arg(simNet_.ip[0]).arg(simNet_.ip[1]).arg(simNet_.ip[2]).arg(simNet_.ip[3]) : QString("192.168.1.77"));
+        cb_.ether = cb_.foot.section(' ', -1) + (simNet_.mode == AOP_NM_FIXED ? " (fixed)" : " (DHCP)");
+        cb_.bluetooth = simBt_.state == AOP_BS_CONNECTED ? QString::fromUtf8(simBt_.name) : QString();
+        cb_.network = true;
+        cb_.diskMb = simHdd_.disk.flags & AOP_HF_PRESENT ? int(simHdd_.disk.sectors / 2048) : 0;
+        const int scr = menu ? simMenu_.screens : 1;
+        cb_.start(t, menuSet(), gfx && menu && vbMenu_[v] && (scr == 0 || scr == 2), gfx && vbSplash_[v] && scr < 2);
+    } else if (menu) cb_.late(t, menuSet());
+}
+
+void Simulator::restartPc()
+{
+    cb_.stop();
+    postIdx_ = 0;
+    nextPost_ = now() + 300000;
+    uint8_t rs[9] = {};
+    const uint64_t t = now();
+    std::memcpy(rs, &t, 8);
+    rs[8] = 1;
+    emitFrame(AOP_NODE_ISA, AOP_RESET_EDGE, rs, sizeof rs);
+}
+
 // The simulated PC's screen follows its POST codes: BIOS page, memory count, then DOS. A hang stops it, power off blanks it.
 void Simulator::screenTick(uint64_t t)
 {
@@ -789,6 +1141,7 @@ void Simulator::screenTick(uint64_t t)
             l.replace(15, 6, m);
         }
         if (show && row == 5 && pct < 65) l.replace(15, 6, "      ");
+        if (row == 9 && cb_.stage() == CardBiosSim::Late) { l = "Press X for the BUSRANGER menu"; show = true; }
         if (!show) l.clear();
         const uint8_t at = !show ? 0x07 : row == 0 ? 0x1F : row < 7 ? 0x0B : row < 9 ? 0x0E : 0x07;
         for (int c = 0; c < 80; c++) {
@@ -892,7 +1245,12 @@ void Simulator::tick()
         }
         break;
     case AOP_PS_RUNNING:
-        if (postIdx_ < postSeq_.size() && t >= nextPost_) {
+        switch (cb_.tick(t)) {
+        case CardBiosSim::Saved: menuSave(cb_.set()); restartPc(); break;
+        case CardBiosSim::Shown: nextPost_ = t + 200000; break;             // the PC waits
+        default: break;
+        }
+        if (!cb_.active() && postIdx_ < postSeq_.size() && t >= nextPost_) {
             const uint8_t code = postSeq_[postIdx_];
             const bool hung = hangCode_ >= 0 && postIdx_ > 0 && postSeq_[postIdx_ - 1] == hangCode_;
             if (hung && !hangBeeped_) {        // simulated memory-error style pattern: 1 long, 3 short
@@ -906,6 +1264,7 @@ void Simulator::tick()
                     postWrites_.pop_front();
                 emitFrame(AOP_NODE_ISA, AOP_POST_CODE, &pc, sizeof pc);
                 postIdx_++;
+                cardBiosAt(code, t);
                 nextPost_ = t + 20000 + QRandomGenerator::global()->bounded(350000);
                 if (postIdx_ == postSeq_.size()) scheduleBeeps(t + 150000, {120});   // POST done: one short beep
                 // serial snoop (R57): a little console output during and after POST
@@ -947,6 +1306,39 @@ void Simulator::tick()
 
     lastTick_ = t;
     if (capturing_) captureTick(t);
+    if (simFl_.on) {
+        floppyMove();
+        const bool tap = simFl_.mode == AOP_FM_TAP;
+        if (tap && t >= flPc_) {                                    // the PC reads tracks 0 to 14, both sides, then rests until the next 4 seconds
+            const uint64_t p = t / 4000000 * 4000000 + 4000000;
+            flPc_ = p;
+            if (state_ == AOP_PS_RUNNING) {
+                flRec_.at(p, AOP_FL_SELECT_A | AOP_FL_MOTOR_A | AOP_FL_DIR | AOP_FL_TRACK0, 0);
+                for (uint64_t k = 0; k < 15; k++) {
+                    if (k) { flRec_.at(p + k * 100000, AOP_FL_STEP, AOP_FL_SIDE1); flRec_.at(p + k * 100000 + 12, 0, AOP_FL_STEP | AOP_FL_TRACK0); }
+                    flRec_.at(p + k * 100000 + 50000, AOP_FL_SIDE1, 0);
+                }
+                flRec_.at(p + 1500000, 0, 0x7FFF);
+            }
+        }
+        for (; flTurn_ <= t; flTurn_ += 200000)
+            if ((flRec_.lines() & (AOP_FL_SELECT_A | AOP_FL_MOTOR_A)) == (AOP_FL_SELECT_A | AOP_FL_MOTOR_A)) { flRec_.at(flTurn_, AOP_FL_INDEX, 0); flRec_.at(flTurn_ + 2000, 0, AOP_FL_INDEX); }
+        flRec_.run(t, tap ? int(t / 1000 % 4000 / 100) : simHead_);
+        if (flRec_.news()) {
+            const auto &r = flRec_.status();
+            if (r.flags & AOP_FRF_BUS && r.state == AOP_FRS_TRIGGERED) {
+                SimBus::outAt = qint64(t) * 1000 + 1000000;
+                const aop_floppy_sync_t y{0, {}, 21400};
+                emitFrame(AOP_NODE_ISA, AOP_FLOPPY_SYNC, &y, sizeof y);
+            }
+            floppyRecStatus(-1);
+        }
+    }
+    if (simFl_.on && t >= flNext_) {
+        flNext_ = t + 100000;
+        if (t - flCmd_ > 3000000) { simFl_ = {}; simFl_.err = AOP_RX_SILENT; }                      // nobody is there any more: let go of the drive
+        floppyLines(-1);
+    }
     while (!beeps_.isEmpty() && t >= beeps_.front().first + beeps_.front().second) {
         aop_beep_t b{beeps_.front().first, beeps_.front().second, 896, 0, 0};
         emitFrame(AOP_NODE_ISA, AOP_BEEP_EVENT, &b, sizeof b);

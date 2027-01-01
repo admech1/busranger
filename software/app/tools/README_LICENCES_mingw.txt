@@ -7,7 +7,7 @@ Qt 6.4.2 (the Qt6*.dll files and the plugins in the subfolders)
   The app loads them as separate DLLs. You may replace them with your own build of the same Qt version,
   and you may reverse engineer the app as far as needed to debug such a change.
   Source code:
-    https://download.qt.io/archive/qt/6.4/6.4.2/submodules/   (qtbase, qtserialport)
+    https://download.qt.io/archive/qt/6.4/6.4.2/submodules/   (qtbase, qtserialport, qttranslations for the German texts of Qt's own dialogs)
     https://github.com/qt   (same modules, tag v6.4.2)
   Code from others inside Qt: QT_THIRD_PARTY.txt
 

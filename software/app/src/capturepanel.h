@@ -3,6 +3,7 @@
 #include <QAbstractTableModel>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 #include "capture.h"
 #include "links.h"
 
@@ -39,6 +40,7 @@ public:
     void setLink(Link *l);
     void onFrame(const Frame &f);
     void start();
+    std::function<void()> before;                            // the logic analyser gives the connection free
     void stop();
     void openFile(const QString &fn);
     CapStore &store() { return store_; }

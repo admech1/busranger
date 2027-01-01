@@ -10,7 +10,8 @@ cmake --build "$b" --parallel 3 | grep -E "error|FAILED|undefined|Linking CXX ex
 v=$(sed -n 's/.*VERSION \([0-9.]*\) LANG.*/\1/p' "$app/CMakeLists.txt" | head -1); n=BUSRANGER-app-$v-windows-x64; d=$out/$n
 [ -e "$d" ] && { echo "$d exists"; exit 1; }
 mkdir -p "$d/platforms" "$d/sqldrivers" "$d/styles" "$d/imageformats"
-cp "$b/atxovp.exe" "$d/"; x86_64-w64-mingw32-strip "$d/atxovp.exe"
+cp "$b/atxovp.exe" "$b/busranger-ai.exe" "$d/"; x86_64-w64-mingw32-strip "$d/atxovp.exe" "$d/busranger-ai.exe"
+cp "$app/ai/BUSRANGER_FOR_AI.md" "$d/"
 for m in Core Gui Widgets Network Sql SerialPort; do cp "$qt/bin/Qt6$m.dll" "$d/"; done
 cp "$qt/plugins/platforms/qwindows.dll" "$d/platforms/"; cp "$qt/plugins/sqldrivers/qsqlite.dll" "$d/sqldrivers/"
 cp "$qt/plugins/styles/"*.dll "$d/styles/"; cp "$qt/plugins/imageformats/"q{ico,jpeg,gif}.dll "$d/imageformats/"

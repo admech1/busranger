@@ -6,7 +6,7 @@
 
 struct IsaSignal {
     const char *name;
-    const char *finger;   // edge-finger position, "hdr" = speaker header
+    const char *finger;   // edge-finger position, "hdr" = speaker header, "pin" = trigger header
     const char *group;    // UI group
     bool        is16;     // only with the 16-bit extension board
     bool        viaRp;    // sampled by the RP2350B (not the FPGA) on Rev 2.17

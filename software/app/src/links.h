@@ -28,6 +28,7 @@ public:
 signals:
     void frameReceived(const Frame &f);
     void status(const QString &text);
+    void connectionLost(const QString &reason);
 
 protected:
     virtual void writeBytes(const QByteArray &bytes) = 0;
@@ -51,6 +52,7 @@ protected:
     void writeBytes(const QByteArray &bytes) override { port_.write(bytes); }
 private:
     QSerialPort port_;
+    bool lost_ = false;
 };
 
 class Simulator;

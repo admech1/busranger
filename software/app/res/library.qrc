@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/library">
+        <file alias="BRDISK.COM">../../tools/dos/BRDISK.COM</file>
+        <file alias="TESTBUS.COM">../../tools/dos/TESTBUS.COM</file>
+        <file alias="BUSWALK.COM">../../tools/dos/BUSWALK.COM</file>
+        <file alias="IRQWALK.COM">../../tools/dos/IRQWALK.COM</file>
+        <file alias="BEEPS.COM">../../tools/dos/BEEPS.COM</file>
+        <file alias="SBTEST.COM">../../tools/dos/SBTEST.COM</file>
+    </qresource>
+</RCC>

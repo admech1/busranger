@@ -3,6 +3,7 @@
 //   - Keyboard (R59): this PC's keyboard types on the machine under test, through the keyboard adapter. Test mode needs
 //     no adapter: the ESP32 answers with the scan codes that would go out on the keyboard socket.
 #pragma once
+#include <QMap>
 #include <QQueue>
 #include <QTimer>
 #include <QVector>
@@ -47,6 +48,10 @@ public:
     explicit RadioPanel(QWidget *parent = nullptr);
     void setLink(Link *l);
     void onFrame(const Frame &f);       // frames from node 3
+    static bool canType(QChar c, uint8_t *mods = nullptr, uint8_t *usage = nullptr);   // is it on a US keyboard
+    void remoteText(const QString &t) ;
+    bool typing() const { return !q_.isEmpty(); }
+    void stopTyping() { if (typing()) stopKeys(); }
     static int selfTest();              // ATXOVP_TEST_KBD: key events -> reports, 0 = good
 public slots:
     void remoteKey(uint8_t usage, bool down);        // keys taken by the Screen panel: always to the keyboard adapter
@@ -84,6 +89,8 @@ private:
     QLineEdit *text_ = nullptr;
     QPlainTextEdit *log_ = nullptr;
     Rep held_, last_;
+    uint8_t phys_ = 0;                  // Shift, Ctrl, Alt as they are held here
+    QMap<uint8_t, uint8_t> as_;         // key held here -> key held on the test PC
     QQueue<Rep> q_;
     uint8_t seq_ = 0;
     bool linkOn_ = false;               // reports were sent; an OFF is owed
