@@ -31,15 +31,14 @@ The rev 21.5 ISA card is now being made and has not been tested yet. The rev 15.
 | ✅ | Worked on real hardware (older rev 2.17 card, not yet repeated on rev 21.5). "(rev 2.17)" after a tick is a reminder that the newer card still needs its own check |
 | 🧪 | Written and tested in simulation or on a PC |
 | 🔌 | Wired on the board, no software yet |
-| 📋 | Planned idea, nothing written yet |
 
-Host software, desktop app 0.20.2 and the Python scripts, is in [software/](software/). It is a work in progress. The app ready to run on Windows is in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for how to build it.
+Host software, desktop app 0.41.0 and the Python and DOS tools, is in [software/](software/). It is a work in progress. Ready-to-run Windows builds are in [Releases](https://github.com/admech1/busranger/releases/latest). See [software/README.md](software/README.md) for the full changelog and how to build it.
 
 ## Try the desktop app without hardware
 
-Download `BUSRANGER-app-0.20.2-windows-x64.zip` from [Releases](https://github.com/admech1/busranger/releases/latest), unzip the whole folder and start `atxovp.exe`. Leave the box at the top left on "Simulated rig", press Connect, then PC on (top right).
+Download the latest `BUSRANGER-app-*-windows-x64.zip` from [Releases](https://github.com/admech1/busranger/releases/latest) (or build 0.41.0 from [software/](software/)), unzip the whole folder and start `atxovp.exe`. Leave the box at the top left on "Simulated rig", press Connect, then PC on (top right).
 
-The simulated PC boots into DOS: its text screen, POST codes with their meanings, the detected BIOS and the supply voltages are shown. Tick what you want to see in the list on the left. Panels can be side by side, in tabs or in their own windows. Floppy and hard disk images can be made from your own files, and BIOS files can be compared. Use the Simulator menu to inject faults.
+The simulated PC boots into DOS: its text screen, POST codes with their meanings, the detected BIOS and the supply voltages are shown. Tick what you want to see in the list on the left (or type in the panel filter box). Panels can be side by side, in tabs or in their own windows. Floppy and hard disk images can be made from your own files or folders, BIOS files can be compared, and DOS test utilities are built in. Use the Simulator menu to inject faults, bus faults or faulty floppy drives.
 
 This is a test version. Parts marked "(later)" or "not working yet" only show where a feature will be. All measurements and the PC screen are made up. It has not been used with a real rev 21.5 card, because the first ones are still being made.
 
@@ -47,7 +46,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 
 | Screen, POST codes, power and voltages (Simulated rig) | Screen, keyboard and mouse, floppy and hard disk |
 |---|---|
-| ![BUSRANGER app main window](images/app-0.20.2-main-window.png) | ![BUSRANGER app with disks, keyboard and mouse](images/app-0.20.2-use-the-pc.png) |
+| ![BUSRANGER app 0.41.0 main window](images/app-0.41.0-main-window.png) | ![BUSRANGER app with disks, keyboard and mouse](images/app-0.20.2-use-the-pc.png) |
 
 | Logic analyser |
 |---|
@@ -79,6 +78,7 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
   - **Probe** (up to 5 V): the level of one signal elsewhere on the motherboard, recorded beside the bus signals
 - 🧪 Clock input on the 2x4 expansion header (up to 5 V): measures the frequency of an outside clock
 - ✅ Bus health: clock speeds, cycle counts, IRQ and DMA activity
+- 🧪 Find bus faults: one-button test that restarts the test PC and identifies stuck-low/high lines, shorted lines, missing clock, halted bus or bad memory reads
 - ✅ Listens to what the PC sends to its own COM1–4 and to debug port E9h (listen-only)
 - ✅ PC speaker beep codes, with length and pitch
 
@@ -88,9 +88,8 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 - 🧪 Raises IRQ3–7, 9–12, 14, 15 for the emulated serial port, and IRQ6 and DRQ2 for the emulated floppy controller; 🔌 IOCHCK# (NMI), 0WS#, REFRESH#, IOCS16#
 - 🧪 Two-way COM port: an emulated 16550 at 3F8h/2F8h/3E8h/2E8h that the PC reads and writes like a real serial port, bridged to a window or TCP port on the host (needs the `card.py` script running on the host)
 - 🧪 Option ROM serving (8 KB, D0000h by default)
-- 📋 Planned: ISA network card emulation (such as NE2000), bridging the vintage PC onto the LAN over the card's Gigabit Ethernet or ESP32-C3 Wi-Fi
 - ✅ Presses the PC's reset button for automatic reset-and-check loops
-- 🔌 Power button circuit for ATX PCs, with the case button still working; 📋 short press (on or soft off), long press (forced off) and automatic power-cycle loops; 🧪 power-cycle loops through the ATX sense board
+- 🔌 Power button circuit for ATX PCs, with the case button still working; 🧪 short press (on or soft off), long press (6 s forced off) and automatic power-cycle loops through the ATX sense board
 
 **BIOS ROM tools** (plug-in adaptors rev E6: DIP24, DIP28, DIP32, PLCC32; 2716 through 27C080 and 28F/29F/39SF flash; software covers 8–256 KB, so 2716, 2732, 27C040 and 27C080 are 🔌)
 - ✅ Copies option and system ROMs off the bus while the PC boots (only ROMs whose data reaches the ISA slot)
@@ -102,19 +101,19 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 **Hard drive emulation** (🔌 wired, no software yet)
 - 🔌 16-bit IDE disk at 1F0h on IRQ14, from images on the host PC
 - 🔌 8-bit XT-IDE style disk with its own option ROM for XT-class machines (should also be possible; not yet worked through)
-- 📋 Planned: a folder in the desktop app that the test PC sees as a hard drive, so files can be dragged and dropped from the host PC straight onto the test PC's disk. A small DOS "disk changed" driver on the test PC makes DOS re-read the directory when files change; without the driver, the app updates the disk and resets the test PC, which works with any DOS. Needs the hard disk mode above first; no files may be open on that drive during a refresh, and the PC can't boot from the driver's drive
+- 🧪 Folder as hard disk in the desktop app (up to 504 MB): the test PC works on a copy so host files stay untouched, and files saved by the test PC land in a separate `<name> from test PC` folder beside yours
 
 **Floppy** (floppy modules on the ROM cable)
 - 🧪 Emulate: the card is drive A or B for the PC's own controller, 360 KB to 2.88 MB images (one image at a time; can't run together with BIOS emulation)
-- 🔌 Tap/snoop: sits between a controller and drive and records the floppy bus
-- 🔌 Controller: drives a real floppy drive from the card, for reading or imaging disks and testing drives
+- 🧪 Floppy debug and tap/snoop: live indicator for every floppy cable line, waveform recording with trigger (PulseView / GTKWave export), and manual drive control
+- 🧪 Automated floppy drive health test (index pulse, motor speed, track 0, stepping across the disk and back, write protect) without writing to the disk
 - 🧪 Slot-side 82077 floppy controller at 3F0h/370h, two drives from images, 160 KB to 2.88 MB
 
 **Video**
 - ✅ Live text screen from an ISA video card, read off the bus (🧪 colour on rev 21.5)
 - 🧪 Acts as the PC's graphics card: a Tseng ET4000AX look-alike with 1 MB in onboard PSRAM. Text 80x25/80x50, standard CGA/EGA/VGA modes and SVGA up to 1024x768 in 256 colours, sent over Gigabit Ethernet to a viewer on another PC. One video BIOS covers every CPU from the 8086/8088 up, 8-bit XT slots included. Every other graphics card must be removed. In simulation, DOS starts on an 8088, 8086, V20 and 486, and Doom runs on the 486. A 286 or 386 has not been tried as a whole PC, and neither has Windows
 - 🧪 Debugging and graphics at the same time: one FPGA design does the debug functions, the emulated devices in the slot and the graphics card together. While the picture uses Ethernet, the bus capture goes over USB 2.0. The design meets timing for the rev 21.5 FPGA; separate debug and graphics designs are kept as a fallback
-- 📋 Planned: sound over Ethernet together with the picture. The card's stereo line input can already be sent over Ethernet while the graphics card is off (🧪); while the picture runs, it goes over USB 2.0. Emulated sound cards are not written yet
+- 🧪 Stereo line input over Ethernet while the graphics card is off, or over USB 2.0 while the picture runs
 - No VGA or HDMI connector; for VLB, PCI and AGP video, use an external capture dongle
 
 **Sound card testing**
@@ -130,8 +129,8 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 **Host links**
 - 🧪 Gigabit Ethernet (RTL8211F) and USB 2.0 High-Speed (USB3320C) capture streams
 - ✅ Control USB for the desktop app and firmware updates
-- ✅ ESP32-C3 radio: Wi-Fi scan and wireless keyboard data; 📋 BLE
-- 📋 Planned: full card control over local Wi-Fi or Gigabit Ethernet LAN, so USB isn't required
+- ✅ ESP32-C3 radio: Wi-Fi scan and wireless keyboard data, plus one-place Network setup in the desktop app for Ethernet, Wi-Fi and Bluetooth
+- 🧪 Local AI assistant bridge (MCP / `busranger-ai` CLI), off until enabled, with read-only access and E-STOP always available
 
 **ATX Sense board rev 15.4** (🧪 firmware tested in simulation)
 - Sits between the PSU (20-pin ATX or AT P8/P9) and the motherboard, on an STM32G474
@@ -148,8 +147,9 @@ Windows 10/11, 64-bit. The program is not signed, so Windows may ask you to conf
 **Keyboard module (v7f2)**
 - ESP32-S3 module in the PC's keyboard port; 🔌 passthrough for the real keyboard
 - ✅ XT (set 1) and AT/PS/2 (set 2) scan codes over the wireless link, tested with a stand-in ESP32-C3; 🔌 typing into the test PC from the host, or from a USB or BLE keyboard, so one keyboard can serve both the host and the PC under test. No mouse port on the module itself
-- 📋 Planned: host app capture window (with a release hotkey) that pipes the host keyboard through the keyboard module and the host mouse over USB as a Microsoft serial mouse into the card's emulated 16550 COM port, so one keyboard and mouse can drive both the host and the PC under test
-- 📋 Planned: German (QWERTZ) keyboard layout and German UI language in the host app (for Necroware and CPU Galaxy)
+- 🧪 Host app keyboard and mouse capture (Right Ctrl releases) piping the host keyboard to the test PC and host mouse as a Microsoft serial mouse into the emulated 16550 COM port
+- 🧪 German UI language (`Settings -> Language -> Deutsch`) and German (QWERTZ) and US keyboard layouts for the test PC
+- 🧪 Built-in Adaptors pinout viewer, Test software library with 6 DOS utilities (`software/tools/dos`), and simulated C64 SID chip tester & WAV comparison panel
 
 ## Related project
 
